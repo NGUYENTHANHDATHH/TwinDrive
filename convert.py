@@ -1,0 +1,211 @@
+"""Phase 1: nuScenes annotation -> CARLA actor transforms.
+
+Frames:
+  nuScenes global / ego : right-handed, x forward, y left, z up. Quaternion [w, x, y, z].
+  ego0                  : nuScenes ego frame of the scene's first sample.
+  CARLA (UE4)           : left-handed, x forward, y right, z up. Rotation(pitch, yaw, roll) in degrees.
+
+convert_scene() keeps boxes in ego0 (nuScenes convention) so Phase 2 can lerp/SLERP there,
+then calls to_carla() per tick. from_carla() is the inverse, used for the Phase 2 error check.
+"""
+import json
+import logging
+import math
+
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+S = np.diag([1.0, -1.0, 1.0])  # nuScenes <-> CARLA handedness flip (y -> -y)
+
+# nuScenes category -> CARLA blueprint group. Categories not listed are dropped and logged.
+CATEGORY_GROUP = {
+    "vehicle.car": "car",
+    "vehicle.emergency.police": "car",
+    "vehicle.emergency.ambulance": "van",
+    "vehicle.truck": "truck",
+    "vehicle.bus.rigid": "bus",
+    "vehicle.bus.bendy": "bus",
+    "vehicle.motorcycle": "motorcycle",
+    "vehicle.bicycle": "bicycle",
+    "human.pedestrian.adult": "pedestrian",
+    "human.pedestrian.child": "pedestrian",
+    "human.pedestrian.construction_worker": "pedestrian",
+    "human.pedestrian.police_officer": "pedestrian",
+    "movable_object.trafficcone": "cone",
+    "movable_object.barrier": "barrier",
+}
+
+
+# ---------- quaternion / rotation helpers ----------
+
+def quat_to_matrix(q):
+    w, x, y, z = np.asarray(q, dtype=float) / np.linalg.norm(q)
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+    ])
+
+
+def matrix_to_quat(R):
+    """Rotation matrix -> [w, x, y, z] with w >= 0 (Shepperd's method)."""
+    t = np.trace(R)
+    if t > 0:
+        s = 2 * math.sqrt(t + 1)
+        q = [s / 4, (R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s]
+    else:
+        i = int(np.argmax(np.diag(R)))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = 2 * math.sqrt(1 + R[i, i] - R[j, j] - R[k, k])
+        q = [0.0] * 4
+        q[0] = (R[k, j] - R[j, k]) / s
+        q[1 + i] = s / 4
+        q[1 + j] = (R[j, i] + R[i, j]) / s
+        q[1 + k] = (R[k, i] + R[i, k]) / s
+    q = np.array(q)
+    return q if q[0] >= 0 else -q
+
+
+def carla_rotation_matrix(pitch, yaw, roll):
+    """Same matrix as carla.Transform(Location(), Rotation(pitch, yaw, roll)).get_matrix()[:3, :3]
+    (LibCarla geom/Transform.h). Degrees in, local->world in CARLA's left-handed axes."""
+    p, y, r = (math.radians(a) for a in (pitch, yaw, roll))
+    cp, sp, cy, sy, cr, sr = math.cos(p), math.sin(p), math.cos(y), math.sin(y), math.cos(r), math.sin(r)
+    return np.array([
+        [cp * cy, cy * sp * sr - sy * cr, -cy * sp * cr - sy * sr],
+        [cp * sy, sy * sp * sr + cy * cr, -sy * sp * cr + cy * sr],
+        [sp, -cp * sr, cp * cr],
+    ])
+
+
+def carla_euler(R):
+    """Inverse of carla_rotation_matrix. Do not use scipy here: it assumes right-handed Euler."""
+    pitch = math.degrees(math.asin(max(-1.0, min(1.0, R[2, 0]))))
+    yaw = math.degrees(math.atan2(R[1, 0], R[0, 0]))
+    roll = math.degrees(math.atan2(-R[2, 1], R[2, 2]))
+    return pitch, yaw, roll
+
+
+# ---------- frame conversions ----------
+
+def global_to_ego0(center, quat, ego_t, ego_q):
+    """Step 1: p = q0^-1 (p_global - t0), q = q0^-1 q_box."""
+    R0 = quat_to_matrix(ego_q)
+    p = R0.T @ (np.asarray(center, float) - np.asarray(ego_t, float))
+    return p, matrix_to_quat(R0.T @ quat_to_matrix(quat))
+
+
+def ego0_to_global(center, quat, ego_t, ego_q):
+    R0 = quat_to_matrix(ego_q)
+    p = R0 @ np.asarray(center, float) + np.asarray(ego_t, float)
+    return p, matrix_to_quat(R0 @ quat_to_matrix(quat))
+
+
+def to_carla(center, quat, bbox_location=(0.0, 0.0, 0.0)):
+    """Steps 2-3: ego0 box center + quat -> CARLA actor origin (x, y, z) and (pitch, yaw, roll).
+
+    bbox_location is the blueprint's actor.bounding_box.location (actor-local, CARLA axes):
+    the actor origin is the box center minus that offset rotated into the world.
+    """
+    R = S @ quat_to_matrix(quat) @ S
+    c = S @ np.asarray(center, float)
+    origin = c - R @ np.asarray(bbox_location, float)
+    return origin, carla_euler(R)
+
+
+def from_carla(location, rotation, bbox_location=(0.0, 0.0, 0.0)):
+    """Inverse of to_carla: actor transform -> ego0 box center + quat (nuScenes convention)."""
+    R = carla_rotation_matrix(*rotation)
+    c = np.asarray(location, float) + R @ np.asarray(bbox_location, float)
+    return S @ c, matrix_to_quat(S @ R @ S)
+
+
+# ---------- blueprint choice ----------
+
+def pick_blueprint(category, size, catalog, match_size):
+    """size is nuScenes [width, length, height]. catalog: {group: [{id, extent, location}]},
+    extent = half sizes (x=length, y=width, z=height). Returns the entry or None."""
+    group = CATEGORY_GROUP.get(category)
+    candidates = sorted(catalog.get(group, []), key=lambda b: b["id"]) if group else []
+    if not candidates:
+        return None
+    if not match_size:
+        return candidates[0]  # baseline: fixed default per group
+    w, l, h = size
+    target = np.array([l, w, h])
+    return min(candidates, key=lambda b: np.linalg.norm(2 * np.asarray(b["extent"]) - target))
+
+
+# ---------- scene ----------
+
+def convert_scene(nusc, scene_token, catalog, match_size=True):
+    """Returns (tracks, dropped).
+
+    tracks : {instance_token: [(t, center_ego0, quat_ego0, size, category, blueprint_id)]}
+             t in seconds from the first sample; center/quat in ego0, nuScenes convention.
+    dropped: [{instance_token, category, reason}], one entry per dropped instance.
+    nusc only needs .get(table, token), so a real NuScenes object or a stub both work.
+    """
+    scene = nusc.get("scene", scene_token)
+    sample = nusc.get("sample", scene["first_sample_token"])
+    ego0 = nusc.get("ego_pose", nusc.get("sample_data", sample["data"]["LIDAR_TOP"])["ego_pose_token"])
+    t0 = sample["timestamp"]
+
+    tracks, dropped, chosen = {}, {}, {}
+    while True:
+        t = (sample["timestamp"] - t0) / 1e6
+        for ann_token in sample["anns"]:
+            ann = nusc.get("sample_annotation", ann_token)
+            inst, cat = ann["instance_token"], ann["category_name"]
+            if inst in dropped:
+                continue
+            if inst not in chosen:
+                bp = pick_blueprint(cat, ann["size"], catalog, match_size)
+                if bp is None:
+                    dropped[inst] = {"instance_token": inst, "category": cat, "reason": "no blueprint"}
+                    log.info("drop %s (%s): no blueprint", inst, cat)
+                    continue
+                chosen[inst] = bp["id"]
+            center, quat = global_to_ego0(ann["translation"], ann["rotation"],
+                                          ego0["translation"], ego0["rotation"])
+            tracks.setdefault(inst, []).append((t, center, quat, list(ann["size"]), cat, chosen[inst]))
+        if not sample["next"]:
+            break
+        sample = nusc.get("sample", sample["next"])
+    return tracks, list(dropped.values())
+
+
+def main():
+    import argparse
+    from nuscenes.nuscenes import NuScenes
+
+    ap = argparse.ArgumentParser(description="Convert one nuScenes scene to CARLA-ready tracks.")
+    ap.add_argument("--dataroot", required=True)
+    ap.add_argument("--version", default="v1.0-mini")
+    ap.add_argument("--scene", required=True, help="scene name, e.g. scene-0061")
+    ap.add_argument("--catalog", required=True, help="blueprints.json from dump_blueprints.py")
+    ap.add_argument("--no-match-size", action="store_true", help="baseline: default blueprint per group")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    logging.basicConfig(level=logging.INFO)
+
+    nusc = NuScenes(version=a.version, dataroot=a.dataroot, verbose=False)
+    scene_token = next(s["token"] for s in nusc.scene if s["name"] == a.scene)
+    with open(a.catalog) as f:
+        catalog = json.load(f)
+    tracks, dropped = convert_scene(nusc, scene_token, catalog, match_size=not a.no_match_size)
+    out = {
+        "scene": a.scene,
+        "tracks": {k: [{"t": t, "center": c.tolist(), "quat": q.tolist(), "size": s,
+                        "category": cat, "blueprint": bp} for t, c, q, s, cat, bp in v]
+                   for k, v in tracks.items()},
+        "dropped": dropped,
+    }
+    with open(a.out, "w") as f:
+        json.dump(out, f, indent=1)
+    print(f"{len(tracks)} instances kept, {len(dropped)} dropped -> {a.out}")
+
+
+if __name__ == "__main__":
+    main()
