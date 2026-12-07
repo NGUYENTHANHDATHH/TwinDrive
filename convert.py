@@ -36,6 +36,20 @@ CATEGORY_GROUP = {
     "movable_object.barrier": "barrier",
 }
 
+# nuScenes measures a barrier's long side along the box y axis (size w > l); CARLA's barrier is long
+# along actor x. Value: yaw in degrees (nuScenes convention) from the nuScenes box frame to the CARLA
+# actor frame. Only 0 or 90 are supported.
+GROUP_YAW_OFFSET = {"barrier": 90.0}
+
+
+def yaw_offset(category):
+    return GROUP_YAW_OFFSET.get(CATEGORY_GROUP.get(category), 0.0)
+
+
+def _rot_z(deg):
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
 
 # ---------- quaternion / rotation helpers ----------
 
@@ -102,23 +116,24 @@ def ego0_to_global(center, quat, ego_t, ego_q):
     return p, matrix_to_quat(R0 @ quat_to_matrix(quat))
 
 
-def to_carla(center, quat, bbox_location=(0.0, 0.0, 0.0)):
+def to_carla(center, quat, bbox_location=(0.0, 0.0, 0.0), yaw_offset=0.0):
     """Steps 2-3: ego0 box center + quat -> CARLA actor origin (x, y, z) and (pitch, yaw, roll).
 
     bbox_location is the blueprint's actor.bounding_box.location (actor-local, CARLA axes):
     the actor origin is the box center minus that offset rotated into the world.
+    yaw_offset: yaw_offset(category), turns the box frame into the actor frame (barriers).
     """
-    R = S @ quat_to_matrix(quat) @ S
+    R = S @ quat_to_matrix(quat) @ _rot_z(yaw_offset) @ S
     c = S @ np.asarray(center, float)
     origin = c - R @ np.asarray(bbox_location, float)
     return origin, carla_euler(R)
 
 
-def from_carla(location, rotation, bbox_location=(0.0, 0.0, 0.0)):
+def from_carla(location, rotation, bbox_location=(0.0, 0.0, 0.0), yaw_offset=0.0):
     """Inverse of to_carla: actor transform -> ego0 box center + quat (nuScenes convention)."""
     R = carla_rotation_matrix(*rotation)
     c = np.asarray(location, float) + R @ np.asarray(bbox_location, float)
-    return S @ c, matrix_to_quat(S @ R @ S)
+    return S @ c, matrix_to_quat(S @ R @ S @ _rot_z(yaw_offset).T)
 
 
 # ---------- blueprint choice ----------
@@ -133,6 +148,8 @@ def pick_blueprint(category, size, catalog, match_size):
     if not match_size:
         return candidates[0]  # baseline: fixed default per group
     w, l, h = size
+    if yaw_offset(category):  # actor x lies along box y, so compare the blueprint's x with the box width
+        w, l = l, w
     target = np.array([l, w, h])
     return min(candidates, key=lambda b: np.linalg.norm(2 * np.asarray(b["extent"]) - target))
 

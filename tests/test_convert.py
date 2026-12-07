@@ -143,6 +143,31 @@ def test_convert_scene_baseline_uses_default_blueprint():
     assert {f[5] for f in tracks["car1"]} == {"vehicle.a.small"}
 
 
+# ---------- barrier: nuScenes long side is box y, CARLA long side is actor x ----------
+
+def test_barrier_long_axis_follows_box_width():
+    # barrier 2 m wide (along box y), 0.6 m deep; box yawed 30 deg in ego0
+    quat, size, bbox_loc = yaw_quat(30), [2.0, 0.6, 1.0], [0.1, 0.0, 0.5]
+    off = cv.yaw_offset("movable_object.barrier")
+    assert off == 90 and cv.yaw_offset("vehicle.car") == 0
+
+    loc, rot = cv.to_carla([5, 2, 0.5], quat, bbox_loc, off)
+    actor_x = cv.carla_rotation_matrix(*rot)[:, 0]             # CARLA barrier's long axis, world
+    box_y = cv.S @ cv.quat_to_matrix(quat)[:, 1]                # nuScenes box's long axis, in CARLA axes
+    assert np.allclose(actor_x, box_y)
+
+    c, q = cv.from_carla(loc, rot, bbox_loc, off)               # round trip gives back the GT box
+    assert np.allclose(c, [5, 2, 0.5])
+    assert np.allclose(cv.quat_to_matrix(q), cv.quat_to_matrix(quat))
+
+
+def test_barrier_size_match_uses_width_as_length():
+    catalog = {"barrier": [{"id": "static.prop.long", "extent": [1.0, 0.25, 0.5], "location": [0, 0, 0.5]},
+                           {"id": "static.prop.deep", "extent": [0.3, 1.0, 0.5], "location": [0, 0, 0.5]}]}
+    bp = cv.pick_blueprint("movable_object.barrier", [2.0, 0.6, 1.0], catalog, True)
+    assert bp["id"] == "static.prop.long"
+
+
 def test_missing_group_is_dropped():
     assert cv.pick_blueprint("vehicle.truck", [2.5, 8, 3], CATALOG, True) is None
     assert cv.pick_blueprint("vehicle.trailer", [2.5, 8, 3], CATALOG, True) is None
