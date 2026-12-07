@@ -49,7 +49,7 @@ Chi tiết từng metric: [PLAN.md](PLAN.md#3-bộ-metrics-chấm-điểm-datase
 ```mermaid
 flowchart LR
     A[nuScenes<br/>camera · LiDAR · radar · nhãn 3D] --> B[convert.py<br/>Real → Sim]
-    B --> C[replay.py<br/>phát lại + tinh chỉnh<br/>bằng LiDAR/radar]
+    B --> C[replay.py<br/>phát lại + ground_snap]
     W[worldgen.py<br/>đường từ OSM<br/>vật thiếu → proxy] --> C
     C --> D[rig.py<br/>camera · LiDAR · radar]
     D --> E[export.py + hazards.py<br/>thời tiết × góc nhìn × nguy hiểm]
@@ -68,7 +68,8 @@ flowchart LR
 | [`smoke_test.py`](smoke_test.py) | Phase 0: xe + camera RGB / depth / semantic + LiDAR + radar, tự chấm pass/fail | ✅ 13/13 pass trên Pod |
 | [`carla_view.py`](carla_view.py) | Xem CARLA trên trình duyệt khi server không có màn hình | ✅ |
 | [`tests/`](tests/) | Unit test | ✅ cho Phase 1 |
-| [`replay.py`](replay.py) | Phát lại cảnh trong CARLA, đo sai số tại keyframe, ghi video | 🟨 Phase 2 MVP + `ground_snap` chạy được; chưa có `refine_traj` |
+| [`replay.py`](replay.py) | Phát lại cảnh trong CARLA, đo sai số tại keyframe, ghi video | 🟨 Phase 2 MVP + `ground_snap` chạy được |
+| [`refine.py`](refine.py) | Thử `refine_traj` (LiDAR/radar), kiểm tra bằng keyframe bị giấu | ⛔ Kém hơn lerp trên 10 scene mini, không dùng (xem PLAN.md Phase 2) |
 | `rig.py` | Đặt camera, LiDAR, radar đúng như xe thật hoặc theo rig khách | ⬜ Phase 3 |
 | `worldgen.py` | Đường thật từ OpenStreetMap, ghép proxy cho vật CARLA không có | ⬜ Phase 4 |
 | `variants.yaml`, `hazards.py`, `export.py` | Biến thể thời tiết / góc nhìn / nguy hiểm, xuất nhãn | ⬜ Phase 5 |

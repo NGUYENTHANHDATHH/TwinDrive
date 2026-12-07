@@ -142,7 +142,7 @@ Baseline và pilot chạy cùng code, chỉ khác cờ. Phase cuối so sánh ha
 | `match_size` | 1 | blueprint mặc định theo nhóm | blueprint có kích thước gần nhất |
 | `asset_mode` | 1, 4 | `drop`: bỏ vật không có blueprint | `proxy`: bậc 1–3 ở mục 5 |
 | `interpolate` | 2 | chỉ đặt tại keyframe | lerp + SLERP giữa keyframe |
-| `refine_traj` | 2 | nội suy giữa keyframe 2 Hz | tinh chỉnh bằng LiDAR sweep 20 Hz + vận tốc radar |
+| `refine_traj` | 2 | nội suy giữa keyframe 2 Hz | tinh chỉnh bằng LiDAR sweep 20 Hz + vận tốc radar (đã thử ở `refine.py`: kém hơn lerp, không dùng) |
 | `ground_snap` | 2 | giữ `z` phẳng theo `ego_pose` | ghim `z` theo mặt đường CARLA |
 | `map_mode` | 4 | `town`: mức A | `osm`: mức B |
 | `occlusion_filter` | 5 | chỉ lọc theo khung ảnh | lọc visibility bằng lưới điểm + depth / instance mask |
@@ -192,7 +192,7 @@ Xong, xem [PHASE_1.md](PHASE_1.md). Hệ ego0 → CARLA (lật `y`, đổi chi�
 
 ### Phase 2: Replay + tinh chỉnh quỹ đạo bằng LiDAR / radar
 
-**Trạng thái (MVP):** `replay.py` chạy được trên scene-0061 (19 s, 223 vật thể, video H.264). Đã có: chọn anchor theo spawn point giữ quỹ đạo ego trên làn nhiều nhất, synchronous 0.05 s, lerp + SLERP (`--no-interpolate` cho baseline), actor pool, sai số `from_carla` tại keyframe (= 0), khoảng hở đáy box – mặt đất, % xe ra khỏi làn. **Phát hiện:** (1) hệ `ego0` phải bỏ pitch/roll của ego đầu tiên (`level()`), nếu không cả cảnh nghiêng theo (scene-0061: 0.6°); (2) nuScenes giữ `z` ego = 0 nhưng box có cao độ thật của đường dốc, nên ~50% vật lơ lửng > 0.3 m trên map CARLA phẳng → `ground_snap` (mặc định, `--no-ground-snap` cho baseline): bắn tia từ đáy box + 2 m xuống mặt đất CARLA tại mỗi keyframe, dịch `z`, nội suy giữa keyframe. scene-0061: vật lơ lửng/lún > 0.3 m từ 41–89% xuống 0%, |dz| trung vị 0.23–0.43 m; 21 vật (chủ yếu người đi bộ) bị dịch > 0.8 m, sâu nhất −1.86 m: trong cảnh thật họ có thể đứng trên cầu/bậc thang mà CARLA không có, nên bị kéo xuống mặt đường. **Chưa làm:** `refine_traj`, BEV IoU, penetration, anchor theo cả quỹ đạo vật thể, nghiêng xe theo dốc đường.
+**Trạng thái (MVP):** `replay.py` chạy được trên scene-0061 (19 s, 223 vật thể, video H.264). Đã có: chọn anchor theo spawn point giữ quỹ đạo ego trên làn nhiều nhất, synchronous 0.05 s, lerp + SLERP (`--no-interpolate` cho baseline), actor pool, sai số `from_carla` tại keyframe (= 0), khoảng hở đáy box – mặt đất, % xe ra khỏi làn. **Phát hiện:** (1) hệ `ego0` phải bỏ pitch/roll của ego đầu tiên (`level()`), nếu không cả cảnh nghiêng theo (scene-0061: 0.6°); (2) nuScenes giữ `z` ego = 0 nhưng box có cao độ thật của đường dốc, nên ~50% vật lơ lửng > 0.3 m trên map CARLA phẳng → `ground_snap` (mặc định, `--no-ground-snap` cho baseline): bắn tia từ đáy box + 2 m xuống mặt đất CARLA tại mỗi keyframe, dịch `z`, nội suy giữa keyframe. scene-0061: vật lơ lửng/lún > 0.3 m từ 41–89% xuống 0%, |dz| trung vị 0.23–0.43 m; 21 vật (chủ yếu người đi bộ) bị dịch > 0.8 m, sâu nhất −1.86 m: trong cảnh thật họ có thể đứng trên cầu/bậc thang mà CARLA không có, nên bị kéo xuống mặt đường. (3) `refine_traj` đã thử (`refine.py`) và **không dùng**: căn tâm điểm LiDAR trừ bias góc nhìn, lặp kiểu ICP, fit một parabol (gia tốc đều) mỗi khoảng, bỏ khoảng vật đứng yên. Kiểm tra bằng cách giấu mỗi keyframe thứ hai (khoảng 1 s) trên 10 scene mini: lerp đã sai trung bình chỉ 4–12 cm với vật đang chạy (người 0.038 m, xe 0.121 m), còn refine làm tăng lên (0.059 / 0.138 m, 15% box tệ hơn, 2–13% tốt hơn); radar cũng không thấy vận tốc tốt hơn. Nhiễu tâm điểm LiDAR (tập điểm nhìn thấy đổi theo từng sweep) lớn hơn sai số lerp; với khoảng thật 0.5 s sai số lerp còn nhỏ hơn (tỉ lệ ~T²). Giữ lerp + SLERP. **Chưa làm:** BEV IoU, penetration, anchor theo cả quỹ đạo vật thể, nghiêng xe theo dốc đường.
 
 - **Input:** output Phase 1, chuỗi `ego_pose`, LiDAR sweep 20 Hz và radar 13 Hz của scene, anchor (mức A).
 - **Logic:**
@@ -203,7 +203,7 @@ Xong, xem [PHASE_1.md](PHASE_1.md). Hệ ego0 → CARLA (lật `y`, đổi chi�
   5. **Spawn:** `spawn_actor` ở vị trí tạm (`z + 50`), rồi ngay `set_simulate_physics(False)` và `set_transform(target)`, để tránh `try_spawn_actor` trả `None` khi xe đỗ sát nhau. Giữ actor pool suốt vòng đời instance, mỗi tick chỉ `set_transform`. Áp `ground_snap` nếu bật.
   6. Tại tick trùng keyframe: đọc lại transform, `from_carla` về frame nuScenes, so với GT.
 - **Output:** video 20 s, `replay_errors.csv`, metric nhóm A (center, yaw, BEV IoU, vận tốc, ground contact, penetration, off-road).
-- **Pass khi:** xe chạy mượt đúng quỹ đạo, sai số nhỏ; `refine_traj` không làm sai số tại keyframe tăng lên.
+- **Pass khi:** xe chạy mượt đúng quỹ đạo, sai số nhỏ; `refine_traj` không làm sai số tại keyframe tăng lên (và không làm sai số tại keyframe bị giấu tăng lên; đây là điều kiện nó trượt).
 - **Lưu ý:** sai số tại keyframe chỉ chứng minh converter không có bug, chưa chứng minh cảnh giống thật; nhóm B và E mới trả lời câu đó.
 
 ### Phase 3: Rig cảm biến (camera + LiDAR + radar)

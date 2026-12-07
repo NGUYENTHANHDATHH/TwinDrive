@@ -11,7 +11,7 @@ Usage (CARLA server running; switches it to synchronous mode while replaying, re
 Outputs in out/replay/<scene>/: replay_errors.csv, summary.json, replay.mp4 (chase + top view).
 ground_snap (default; --no-ground-snap for the baseline) moves each box so its bottom sits on the
 CARLA ground: nuScenes boxes carry the real road height while the ego z is always 0 and the map is flat.
-Not yet (PLAN.md Phase 2): refine_traj (LiDAR/radar), BEV IoU, penetration.
+Not yet (PLAN.md Phase 2): BEV IoU, penetration. refine_traj was tried in refine.py and lost to lerp.
 """
 import argparse
 import csv
