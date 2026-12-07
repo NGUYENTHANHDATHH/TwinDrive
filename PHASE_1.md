@@ -2,7 +2,7 @@
 
 Phase 1 trong [PLAN.md](PLAN.md): đổi annotation nuScenes thành transform cho actor CARLA.
 **Trạng thái:** code xong, 10/10 unit test pass trên laptop (không cần CARLA, GPU hay nuscenes-devkit). Chưa chạy với dữ liệu nuScenes thật hay CARLA thật.
-Commit `011ff2a`, nhánh `phase1-converter`.
+Commit `6f535e9`, nhánh `main`.
 
 ## File
 
@@ -51,7 +51,6 @@ car, police → `car`; ambulance → `van`; truck → `truck`; bus.rigid/bendy �
 ## Cách chạy
 
 ```bash
-cd src
 python -m pytest tests -q                      # 10 test, ~0.5 s
 
 # trên máy có CARLA đang chạy
@@ -69,7 +68,7 @@ python convert.py --dataroot <nuscenes> --scene scene-0061 \
 
 ## Chưa làm / chưa kiểm chứng
 
-- `carla_rotation_matrix` viết theo trí nhớ về LibCarla `geom/Transform.h`. **Cần đối chiếu với `get_matrix()` thật** (plan Phase 3 bước 3) trước khi tin hoàn toàn.
+- `carla_rotation_matrix` đã đối chiếu với mã nguồn `LibCarla/source/carla/geom/Transform.h` (`GetMatrix()`) của CARLA 0.9.16: khớp từng hạng tử. Chưa so số với `get_matrix()` trên server thật.
 - `dump_blueprints.py` chưa chạy. Có thể một số blueprint không có `base_type`, hoặc tên prop cone / barrier khác trong 0.9.16; xem log `skip` khi chạy.
 - Chưa có `config.yaml`; cờ `match_size` hiện truyền qua tham số hoặc `--no-match-size`.
 - Chưa chạy trên nuScenes thật. Python 3.15 trên laptop có thể không cài được nuscenes-devkit.

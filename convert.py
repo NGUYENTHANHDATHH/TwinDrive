@@ -191,7 +191,9 @@ def main():
     logging.basicConfig(level=logging.INFO)
 
     nusc = NuScenes(version=a.version, dataroot=a.dataroot, verbose=False)
-    scene_token = next(s["token"] for s in nusc.scene if s["name"] == a.scene)
+    scene_token = next((s["token"] for s in nusc.scene if s["name"] == a.scene), None)
+    if scene_token is None:
+        ap.error(f"scene {a.scene!r} not in {a.version}; available: {', '.join(s['name'] for s in nusc.scene)}")
     with open(a.catalog) as f:
         catalog = json.load(f)
     tracks, dropped = convert_scene(nusc, scene_token, catalog, match_size=not a.no_match_size)
