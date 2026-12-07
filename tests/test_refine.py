@@ -64,3 +64,10 @@ def test_static_gap_keeps_lerp():
     tracks = {"a": [(t, np.array([0.0, 0.0, 0.75]), q, SIZE, "vehicle.car", "bp") for t in (0.0, 0.5)]}
     still = [(k * 0.05, LOCAL + [0.0, 0.0, 0.75]) for k in range(11)]
     assert rf.refine_offsets(still, tracks, rf.keyframe_bias(still, tracks)) == {}
+
+
+def test_track_velocity_one_sided_at_ends():
+    tr = [(t, np.array([3.0 * t, 0.0, 0.0]), [1.0, 0, 0, 0]) for t in (0.0, 0.5, 1.0)]
+    for t in (0.0, 0.5, 1.0):
+        assert np.allclose(rf.track_velocity(tr, t), [3.0, 0.0])
+    assert rf.track_velocity(tr[:1], 0.0) is None

@@ -181,8 +181,14 @@ def radar_points(nusc, sample, e0t, e0q):
 
 
 def track_velocity(track, t, h=0.05):
-    a, b = cv.pose_at(track, t - h), cv.pose_at(track, t + h)
-    return None if a is None or b is None else (b[0][:2] - a[0][:2]) / (2 * h)
+    """x/y velocity by central difference, one-sided at the track ends; None for a single pose."""
+    ta, tb = t - h, t + h
+    a, b = cv.pose_at(track, ta), cv.pose_at(track, tb)
+    if a is None:
+        a, ta = cv.pose_at(track, t), t
+    if b is None:
+        b, tb = cv.pose_at(track, t), t
+    return None if a is None or b is None or tb - ta < 1e-9 else (b[0][:2] - a[0][:2]) / (tb - ta)
 
 
 # ---------- check ----------

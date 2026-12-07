@@ -13,6 +13,9 @@ ground_snap (default; --no-ground-snap for the baseline) moves each box so its b
 CARLA ground: nuScenes boxes carry the real road height while the ego z is always 0 and the map is flat.
 Anchor (default --anchor-mode objects): the driving-lane spot that keeps the ego path and the annotated
 vehicles on driving lanes; --anchor-mode ego is the old spawn-point fit for the ego path only.
+Phase 3 (--rig nuscenes | rig.json): the scene's 6 cameras (RGB, instance, depth), LiDAR and 5 radars fly
+with the ego frame (no ego actor, its body would be in the images); every keyframe is saved under
+sensors/ and scored against nuScenes (rig.py: LiDAR/radar point ratio, radar velocity, 2D IoU).
 Per keyframe box also BEV IoU (replayed actor box, i.e. blueprint size, vs the annotation), and
 penetration: pairs of replayed boxes overlapping in BEV and height, minus pairs that already overlap
 in the annotations (rider + bicycle). refine_traj was tried in refine.py and lost to lerp.
@@ -21,7 +24,6 @@ import argparse
 import csv
 import json
 import os
-import queue
 import shutil
 import subprocess
 from collections import defaultdict
@@ -32,8 +34,10 @@ import numpy as np
 from nuscenes.nuscenes import NuScenes
 
 import convert as cv
+import refine
+import rig
 
-DT = 0.05                                  # 20 Hz, same as the nuScenes LiDAR
+DT = 0.05                                  # 20 Hz: one tick per nuScenes LiDAR sweep
 EGO_SIZE = [1.73, 4.08, 1.56]              # nuScenes ego (Renault Zoe), [w, l, h]
 # shortcut: rear axle -> box center from the Zoe's public dimensions; calibrate if ego box errors matter
 EGO_CENTER = np.array([1.38, 0.0, 0.78])
@@ -192,6 +196,8 @@ def main():
     ap.add_argument("--no-match-size", action="store_true", help="baseline: default blueprint per group")
     ap.add_argument("--no-ground-snap", action="store_true", help="baseline: keep nuScenes z (flat ego0 plane)")
     ap.add_argument("--no-video", action="store_true")
+    ap.add_argument("--rig", help="Phase 3: 'nuscenes' (this scene's calibration) or a rig JSON file")
+    ap.add_argument("--no-depth", action="store_true", help="with --rig: skip the depth cameras")
     ap.add_argument("--max-seconds", type=float, help="replay only the first N seconds")
     ap.add_argument("--out", default="out/replay")
     a = ap.parse_args()
@@ -205,12 +211,15 @@ def main():
         catalog = json.load(f)
     by_id = {b["id"]: b for group in catalog.values() for b in group}
     tracks, dropped = cv.convert_scene(nusc, scene_token, catalog, match_size=not a.no_match_size)
-    ego = ego_box_track(cv.ego_track(nusc, scene_token))
+    ego_raw = cv.ego_track(nusc, scene_token)
+    ego = ego_box_track(ego_raw)
     ego_bp = cv.pick_blueprint("vehicle.car", EGO_SIZE, catalog, True)
 
     t_end = ego[-1][0] if a.max_seconds is None else min(ego[-1][0], a.max_seconds)
-    keyframes = sorted({f[0] for tr in tracks.values() for f in tr if f[0] <= t_end + 1e-6})
-    times = sorted(set(np.round(np.arange(0.0, t_end + 1e-9, DT), 6)) | set(keyframes))
+    keyframes = sorted({round(f[0], 6) for tr in tracks.values() for f in tr if f[0] <= t_end + 1e-6})
+    # one tick per LiDAR sweep: ~DT apart and the keyframes are among them, so the simulated time step
+    # matches the real one (radar sensor velocity, LiDAR sweep)
+    times = sorted({round(t, 6) for t, *_ in ego if t <= t_end + 1e-6} | set(keyframes))
     keyset = set(keyframes)
 
     out_dir = os.path.join(a.out, a.scene)
@@ -232,7 +241,7 @@ def main():
           f"{'' if anchor_idx is None else f', spawn point {anchor_idx}'}; on driving lanes: ego path {100 * ego_on:.0f}%, "
           f"vehicle keyframes {'-' if veh_on is None else f'{100 * veh_on:.0f}%'}")
 
-    items = [("ego", ego_bp, ego, "ego", EGO_SIZE)] + \
+    items = ([] if a.rig else [("ego", ego_bp, ego, "ego", EGO_SIZE)]) + \
             [(inst, by_id[tr[0][5]], tr, tr[0][4], tr[0][3]) for inst, tr in tracks.items()]
     gt_tracks, snap_dz = {key: tr for key, _, tr, _, _ in items}, {}
     if ground_snap:
@@ -245,9 +254,17 @@ def main():
         n_all = sum(len(ds) for ds in snap_dz.values())
         print(f"ground_snap: {len(found)}/{n_all} keyframe boxes found ground, median |dz| {np.median(np.abs(found)):.2f} m")
 
+    rig_cfg = rig.load_rig(a.rig, nusc, scene_token) if a.rig else None
+    if rig_cfg:
+        samples = rig.keyframe_samples(nusc, scene_token)
+        counts = rig.annotation_counts(nusc, samples)
+        _, e0t, e0q = refine._ego0(nusc, nusc.get("scene", scene_token))
+        with open(os.path.join(out_dir, "rig.json"), "w") as f:
+            json.dump(rig_cfg, f, indent=1)
+
     # objects: [(key, actor, blueprint entry, yaw offset, replay track, category, size, park spot)]
-    objs, sensors, spawn_failed, rows = [], [], [], []
-    video = None
+    objs, spawn_failed, rows, rows_b, rows_2d = [], [], [], [], []
+    video, sens = None, rig.Sensors(world)
     original = world.get_settings()
     settings = world.get_settings()
     settings.synchronous_mode, settings.fixed_delta_seconds = True, DT
@@ -261,23 +278,26 @@ def main():
                 continue
             actor.set_simulate_physics(False)
             objs.append((key, actor, bp, cv.yaw_offset(cat) if key != "ego" else 0.0, tr, cat, size, park))
-        world.tick()
         ego_actor = objs[0][1] if objs and objs[0][0] == "ego" else None
-
-        cams = {}
-        if not a.no_video and ego_actor:
-            for name, (w, h), mount in (
-                    ("chase", CHASE, carla.Transform(carla.Location(x=-8, z=4), carla.Rotation(pitch=-15))),
-                    ("top", (TOP, TOP), carla.Transform(carla.Location(z=60), carla.Rotation(pitch=-90)))):
-                cbp = lib.find("sensor.camera.rgb")
-                cbp.set_attribute("image_size_x", str(w))
-                cbp.set_attribute("image_size_y", str(h))
-                cbp.set_attribute("fov", "90")
-                cam = world.spawn_actor(cbp, mount, attach_to=ego_actor)
-                cams[name] = queue.Queue()
-                cam.listen(cams[name].put)
-                sensors.append(cam)
+        park = carla.Location(float(anchor_loc[0]), float(anchor_loc[1]), PARK_Z)
+        if not a.no_video:  # cameras fly with the ego frame (rear axle, on the ground)
+            for name, (w, h), loc, rot in (("chase", CHASE, (-8, 0, 4), (-15, 0, 0)), ("top", (TOP, TOP), (0, 0, 60), (-90, 0, 0))):
+                sens.add(name, "sensor.camera.rgb", {"image_size_x": w, "image_size_y": h, "fov": 90},
+                         rig.transform_matrix(loc, rot), park)
             video = Video(os.path.join(out_dir, "replay.mp4"), CHASE[0] + TOP, CHASE[1], int(round(1 / DT)))
+        if rig_cfg:
+            sens.add_rig(rig_cfg, park, with_depth=not a.no_depth)
+            actor_key = {o[1].id: o[0] for o in objs}
+            with open(os.path.join(out_dir, "actors.json"), "w") as f:  # label spec: actor id <-> instance_token
+                json.dump({str(o[1].id): {"instance_token": o[0], "category": o[5], "blueprint": o[2]["id"]} for o in objs}, f, indent=1)
+        # warm-up: freshly spawned meshes render wheels-only for their first frames, and the sensors must
+        # start at the first ego pose (CARLA's radar gets its own velocity from the last tick's position)
+        ego_pose = cv.pose_at(ego_raw, times[0])
+        client.apply_batch_sync(sens.move(rig.ego_world_matrix(ego_pose[0], ego_pose[1], anchor_loc, anchor_yaw)), False)
+        for _ in range(3):
+            frame = world.tick()
+            if sens.items:
+                sens.collect(frame)
 
         visible, kf_boxes = {}, defaultdict(lambda: ({}, {}))  # t -> (replayed boxes, annotated boxes)
         for n, t in enumerate(times):
@@ -293,8 +313,11 @@ def main():
                 batch.append(carla.command.ApplyTransform(
                     actor.id, to_transform(*cv.local_to_world(origin, euler, anchor_loc, anchor_yaw))))
                 visible[key] = True
+            ego_pose = cv.pose_at(ego_raw, t)
+            batch += sens.move(rig.ego_world_matrix(ego_pose[0], ego_pose[1], anchor_loc, anchor_yaw))
             client.apply_batch_sync(batch, False)
             frame = world.tick()
+            data = sens.collect(frame) if sens.items else {}
 
             if t in keyset:
                 snap = world.get_snapshot()
@@ -326,14 +349,20 @@ def main():
                                  "ground_gap_m": None if gap is None else round(gap, 3),
                                  "snap_dz_m": None if dz is None else round(dz, 3),
                                  "off_road": off_road})
+                if rig_cfg:
+                    vel = {key: refine.track_velocity(gt_tracks[key], t) for key in kf_boxes[t][0]}
+                    v_ego = refine.track_velocity(ego_raw, t)
+                    real = {"counts": {key: counts[(key, t)] for key in kf_boxes[t][0] if (key, t) in counts},
+                            "radar": refine.radar_points(nusc, samples[t], e0t, e0q) if t in samples else None,
+                            "velocity": vel, "ego_velocity": np.zeros(2) if v_ego is None else v_ego}
+                    rb, r2 = rig.record_keyframe(os.path.join(out_dir, "sensors", f"t{t:07.3f}"),
+                                                 t, data, rig_cfg, ego_pose, (anchor_loc, anchor_yaw), kf_boxes[t],
+                                                 actor_key, {o[0]: o[5] for o in objs}, real)
+                    rows_b += rb
+                    rows_2d += r2
 
             if video:
-                imgs = {}
-                for name, q in cams.items():
-                    img = q.get(timeout=10)
-                    while img.frame < frame:
-                        img = q.get(timeout=10)
-                    imgs[name] = bgr(img)
+                imgs = {name: bgr(data[name]) for name in ("chase", "top")}
                 canvas = np.hstack([imgs["chase"], np.vstack([imgs["top"], np.zeros((CHASE[1] - TOP, TOP, 3), np.uint8)])])
                 cv2.putText(canvas, f"{a.scene}  t={t:5.2f}s  {'lerp+slerp' if interpolate else 'keyframes'}",
                             (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
@@ -341,9 +370,8 @@ def main():
             if n % 100 == 0:
                 print(f"  t={t:5.2f}s / {t_end:.2f}s")
     finally:
-        for s in sensors:
-            s.stop()
-        client.apply_batch_sync([carla.command.DestroyActor(x.id) for x in sensors + [o[1] for o in objs]], False)
+        sens.stop()
+        client.apply_batch_sync([carla.command.DestroyActor(x.id) for x in sens.actors() + [o[1] for o in objs]], False)
         world.apply_settings(original)
         if video:
             video.close()
@@ -380,6 +408,14 @@ def main():
             "floating_or_sunk_pct": round(100 * float(np.mean(np.abs(gaps) > 0.3)), 1) if len(gaps) else None,
             "no_ground_pct": round(100 * (1 - len(gaps) / len(rs)), 1),
             "off_road_pct": round(100 * float(np.mean(offr)), 1) if offr else None}
+    if rig_cfg:
+        for name, rs in (("sensor_errors.csv", rows_b), ("sensor_2d.csv", rows_2d)):
+            with open(os.path.join(out_dir, name), "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=list(rs[0]) if rs else ["instance_token"])
+                w.writeheader()
+                w.writerows(rs)
+        summary["sensors"] = {"rig": rig_cfg.get("source", a.rig), "keyframes_recorded": len({r["t"] for r in rows_b}),
+                              **rig.summarize(rows_b, rows_2d)}
     with open(os.path.join(out_dir, "summary.json"), "w") as f:
         json.dump(summary, f, indent=1)
     print(json.dumps(summary, indent=1))
