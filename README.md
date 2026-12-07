@@ -64,7 +64,9 @@ flowchart LR
 | File | Vai trò | Trạng thái |
 | --- | --- | --- |
 | [`convert.py`](convert.py) | Real → Sim: tọa độ, hướng, chọn mẫu xe, ghi vật bị bỏ | ✅ xong, 10/10 unit test |
-| [`dump_blueprints.py`](dump_blueprints.py) | Đo kích thước các mẫu xe CARLA | ✅ đã viết, chưa chạy trên CARLA |
+| [`dump_blueprints.py`](dump_blueprints.py) | Đo kích thước các mẫu xe CARLA → [`blueprints.json`](blueprints.json) | ✅ đã chạy trên CARLA 0.9.16 (9 nhóm) |
+| [`smoke_test.py`](smoke_test.py) | Phase 0: xe + camera RGB / depth / semantic + LiDAR + radar, tự chấm pass/fail | ✅ 13/13 pass trên Pod |
+| [`carla_view.py`](carla_view.py) | Xem CARLA trên trình duyệt khi server không có màn hình | ✅ |
 | [`tests/`](tests/) | Unit test | ✅ cho Phase 1 |
 | `replay.py` | Phát lại cảnh, tinh chỉnh quỹ đạo bằng LiDAR / radar | ⬜ Phase 2 |
 | `rig.py` | Đặt camera, LiDAR, radar đúng như xe thật hoặc theo rig khách | ⬜ Phase 3 |

@@ -171,7 +171,9 @@ src/
 └─ docs/label_spec.md # annotator
 ```
 
-### Phase 0: Setup
+### Phase 0: Setup ✅
+
+Xong trên Runpod (RTX 3090, xem [SET_UP.md](SET_UP.md)). `python smoke_test.py --out out/smoke`: 13/13 check pass (server ~138 tick/s, LiDAR ~14k điểm/frame, radar ~110 điểm, semantic 15 lớp). `blueprints.json` đã sinh. Trên server không màn hình, CARLA phải chạy bằng user khác root với `-RenderOffScreen` và `VK_ICD_FILENAMES` trỏ sang ICD EGL của NVIDIA.
 
 - **Input:** máy có GPU rời (kiểm tra `nvidia-smi`), CARLA 0.9.16, nuScenes v1.0-mini (có cả LiDAR và radar), tài khoản nuscenes.org.
 - **Logic:**
