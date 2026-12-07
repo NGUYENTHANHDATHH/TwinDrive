@@ -1,0 +1,285 @@
+"""Phase 2 MVP: replay one nuScenes scene in CARLA and measure how well it lands.
+
+Ego0 (the scene's first ego pose) is placed at an anchor on the current CARLA map. Every annotated
+object gets one actor for the whole scene; each tick only moves actors (physics off). At every
+keyframe the actor transform is read back, turned into a nuScenes box with from_carla() and compared
+with the annotation, plus two scene-fit checks: gap between box bottom and the CARLA ground, and
+vehicles off the driving lanes.
+
+Usage (CARLA server running; switches it to synchronous mode while replaying, restored at the end):
+  python replay.py --dataroot /workspace/data/nuscenes --scene scene-0061 --catalog blueprints.json
+Outputs in out/replay/<scene>/: replay_errors.csv, summary.json, replay.mp4 (chase + top view).
+Not yet (PLAN.md Phase 2): refine_traj (LiDAR/radar), ground_snap, BEV IoU, penetration.
+"""
+import argparse
+import csv
+import json
+import os
+import queue
+import shutil
+import subprocess
+from collections import defaultdict
+
+import carla
+import cv2
+import numpy as np
+from nuscenes.nuscenes import NuScenes
+
+import convert as cv
+
+DT = 0.05                                  # 20 Hz, same as the nuScenes LiDAR
+EGO_SIZE = [1.73, 4.08, 1.56]              # nuScenes ego (Renault Zoe), [w, l, h]
+# shortcut: rear axle -> box center from the Zoe's public dimensions; calibrate if ego box errors matter
+EGO_CENTER = np.array([1.38, 0.0, 0.78])
+PARK_Z = 1000.0                            # objects not in the scene yet wait up here
+GROUND_LABELS = {getattr(carla.CityObjectLabel, n) for n in
+                 ("Roads", "RoadLines", "RoadLine", "Sidewalks", "Terrain", "Ground", "Bridge", "RailTrack")
+                 if hasattr(carla.CityObjectLabel, n)}
+CHASE = (960, 540)
+TOP = 540
+
+
+def to_transform(loc, euler):
+    return carla.Transform(carla.Location(*map(float, loc)),
+                           carla.Rotation(pitch=float(euler[0]), yaw=float(euler[1]), roll=float(euler[2])))
+
+
+def ego_box_track(ego):
+    """Ego rear-axle poses -> ego box center poses."""
+    return [(t, np.asarray(c) + cv.quat_to_matrix(q) @ EGO_CENTER, q) for t, c, q in ego]
+
+
+def choose_anchor(world_map, ego_box, index=None):
+    """Spawn point that keeps the most ego positions on a driving lane (PLAN.md Phase 2 step 1).
+    Returns (score, spawn_index, anchor_location, anchor_yaw); anchor z is the road surface."""
+    pts = [cv.S @ c for _, c, _ in ego_box[::10]]  # every 0.5 s, CARLA axes, relative to ego0
+    best = None
+    for i, sp in enumerate(world_map.get_spawn_points()):
+        if index is not None and i != index:
+            continue
+        road = world_map.get_waypoint(sp.location).transform.location
+        loc, yaw = np.array([sp.location.x, sp.location.y, road.z]), sp.rotation.yaw
+        on = sum(world_map.get_waypoint(carla.Location(*map(float, cv.local_to_world(p, (0, 0, 0), loc, yaw)[0])),
+                                        project_to_road=False, lane_type=carla.LaneType.Driving) is not None
+                 for p in pts)
+        if best is None or on / len(pts) > best[0]:
+            best = (on / len(pts), i, loc, yaw)
+    return best
+
+
+def ground_gap(world, center, height):
+    """Box bottom minus the first ground surface under the box center (m). None if no ground."""
+    top = carla.Location(center.x, center.y, center.z + height)
+    for p in world.cast_ray(top, carla.Location(center.x, center.y, center.z - 20)):
+        if p.label in GROUND_LABELS:
+            return center.z - height / 2 - p.location.z
+    return None
+
+
+class Video:
+    """H.264 via ffmpeg when available (plays in VS Code / browsers), else OpenCV mp4v."""
+
+    def __init__(self, path, w, h, fps):
+        self.proc = self.cvw = None
+        if shutil.which("ffmpeg"):
+            self.proc = subprocess.Popen(
+                ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}",
+                 "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", path],
+                stdin=subprocess.PIPE)
+        else:
+            self.cvw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+
+    def write(self, frame):
+        if self.proc:
+            self.proc.stdin.write(frame.tobytes())
+        else:
+            self.cvw.write(frame)
+
+    def close(self):
+        if self.proc:
+            self.proc.stdin.close()
+            self.proc.wait()
+        else:
+            self.cvw.release()
+
+
+def bgr(image):
+    return np.frombuffer(image.raw_data, np.uint8).reshape(image.height, image.width, 4)[:, :, :3]
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Replay a nuScenes scene in CARLA (Phase 2 MVP).")
+    ap.add_argument("--dataroot", required=True)
+    ap.add_argument("--version", default="v1.0-mini")
+    ap.add_argument("--scene", required=True)
+    ap.add_argument("--catalog", required=True)
+    ap.add_argument("--host", default="localhost")
+    ap.add_argument("--port", type=int, default=2000)
+    ap.add_argument("--anchor", type=int, help="spawn point index; default: best fit for the ego path")
+    ap.add_argument("--no-interpolate", action="store_true", help="baseline: hold keyframes, no lerp/SLERP")
+    ap.add_argument("--no-match-size", action="store_true", help="baseline: default blueprint per group")
+    ap.add_argument("--no-video", action="store_true")
+    ap.add_argument("--max-seconds", type=float, help="replay only the first N seconds")
+    ap.add_argument("--out", default="out/replay")
+    a = ap.parse_args()
+    interpolate = not a.no_interpolate
+
+    nusc = NuScenes(version=a.version, dataroot=a.dataroot, verbose=False)
+    scene_token = next((s["token"] for s in nusc.scene if s["name"] == a.scene), None)
+    if scene_token is None:
+        ap.error(f"scene {a.scene!r} not in {a.version}")
+    with open(a.catalog) as f:
+        catalog = json.load(f)
+    by_id = {b["id"]: b for group in catalog.values() for b in group}
+    tracks, dropped = cv.convert_scene(nusc, scene_token, catalog, match_size=not a.no_match_size)
+    ego = ego_box_track(cv.ego_track(nusc, scene_token))
+    ego_bp = cv.pick_blueprint("vehicle.car", EGO_SIZE, catalog, True)
+
+    t_end = ego[-1][0] if a.max_seconds is None else min(ego[-1][0], a.max_seconds)
+    keyframes = sorted({f[0] for tr in tracks.values() for f in tr if f[0] <= t_end + 1e-6})
+    times = sorted(set(np.round(np.arange(0.0, t_end + 1e-9, DT), 6)) | set(keyframes))
+    keyset = set(keyframes)
+
+    out_dir = os.path.join(a.out, a.scene)
+    os.makedirs(out_dir, exist_ok=True)
+
+    client = carla.Client(a.host, a.port)
+    client.set_timeout(30)
+    world = client.get_world()
+    wmap, lib = world.get_map(), world.get_blueprint_library()
+    score, anchor_idx, anchor_loc, anchor_yaw = choose_anchor(wmap, ego, a.anchor)
+    print(f"anchor: spawn point {anchor_idx} on {wmap.name}, ego path on driving lanes {100 * score:.0f}%")
+
+    original = world.get_settings()
+    settings = world.get_settings()
+    settings.synchronous_mode, settings.fixed_delta_seconds = True, DT
+    world.apply_settings(settings)
+
+    # objects: [(key, actor, blueprint entry, yaw offset, track, category, size)]
+    objs, sensors, spawn_failed, rows = [], [], [], []
+    video = None
+    try:
+        items = [("ego", ego_bp, ego, "ego", EGO_SIZE)] + \
+                [(inst, by_id[tr[0][5]], tr, tr[0][4], tr[0][3]) for inst, tr in tracks.items()]
+        for i, (key, bp, tr, cat, size) in enumerate(items):
+            park = carla.Location(float(anchor_loc[0]) + (i % 25) * 20, float(anchor_loc[1]) + (i // 25) * 20, PARK_Z)
+            actor = world.try_spawn_actor(lib.find(bp["id"]), carla.Transform(park))
+            if actor is None:
+                spawn_failed.append({"instance_token": key, "category": cat, "blueprint": bp["id"]})
+                continue
+            actor.set_simulate_physics(False)
+            objs.append((key, actor, bp, cv.yaw_offset(cat) if key != "ego" else 0.0, tr, cat, size, park))
+        world.tick()
+        ego_actor = objs[0][1] if objs and objs[0][0] == "ego" else None
+
+        cams = {}
+        if not a.no_video and ego_actor:
+            for name, (w, h), mount in (
+                    ("chase", CHASE, carla.Transform(carla.Location(x=-8, z=4), carla.Rotation(pitch=-15))),
+                    ("top", (TOP, TOP), carla.Transform(carla.Location(z=60), carla.Rotation(pitch=-90)))):
+                cbp = lib.find("sensor.camera.rgb")
+                cbp.set_attribute("image_size_x", str(w))
+                cbp.set_attribute("image_size_y", str(h))
+                cbp.set_attribute("fov", "90")
+                cam = world.spawn_actor(cbp, mount, attach_to=ego_actor)
+                cams[name] = queue.Queue()
+                cam.listen(cams[name].put)
+                sensors.append(cam)
+            video = Video(os.path.join(out_dir, "replay.mp4"), CHASE[0] + TOP, CHASE[1], int(round(1 / DT)))
+
+        visible = {}
+        for n, t in enumerate(times):
+            batch = []
+            for key, actor, bp, off, tr, cat, size, park in objs:
+                pose = cv.pose_at(tr, t, interpolate)
+                if pose is None:
+                    if visible.get(key):
+                        batch.append(carla.command.ApplyTransform(actor.id, carla.Transform(park)))
+                        visible[key] = False
+                    continue
+                origin, euler = cv.to_carla(pose[0], pose[1], bp["location"], off)
+                batch.append(carla.command.ApplyTransform(
+                    actor.id, to_transform(*cv.local_to_world(origin, euler, anchor_loc, anchor_yaw))))
+                visible[key] = True
+            client.apply_batch_sync(batch, False)
+            frame = world.tick()
+
+            if t in keyset:
+                snap = world.get_snapshot()
+                for key, actor, bp, off, tr, cat, size, park in objs:
+                    gt = next((f for f in tr if abs(f[0] - t) < 1e-6), None)
+                    if gt is None:
+                        continue
+                    tf = snap.find(actor.id).get_transform()
+                    lo, le = cv.world_to_local((tf.location.x, tf.location.y, tf.location.z),
+                                               (tf.rotation.pitch, tf.rotation.yaw, tf.rotation.roll),
+                                               anchor_loc, anchor_yaw)
+                    c, q = cv.from_carla(lo, le, bp["location"], off)
+                    rot_err = np.degrees(np.arccos(np.clip(
+                        (np.trace(cv.quat_to_matrix(q).T @ cv.quat_to_matrix(gt[2])) - 1) / 2, -1, 1)))
+                    center = tf.transform(carla.Location(*map(float, bp["location"])))
+                    gap = ground_gap(world, center, size[2])
+                    off_road = None
+                    if cat == "ego" or cat.startswith("vehicle."):
+                        off_road = wmap.get_waypoint(center, project_to_road=False,
+                                                     lane_type=carla.LaneType.Driving) is None
+                    rows.append({"instance_token": key, "category": cat, "blueprint": bp["id"], "t": round(t, 3),
+                                 "center_err_m": float(np.abs(c - np.asarray(gt[1])).max()),
+                                 "rot_err_deg": float(rot_err),
+                                 "ground_gap_m": None if gap is None else round(gap, 3),
+                                 "off_road": off_road})
+
+            if video:
+                imgs = {}
+                for name, q in cams.items():
+                    img = q.get(timeout=10)
+                    while img.frame < frame:
+                        img = q.get(timeout=10)
+                    imgs[name] = bgr(img)
+                canvas = np.hstack([imgs["chase"], np.vstack([imgs["top"], np.zeros((CHASE[1] - TOP, TOP, 3), np.uint8)])])
+                cv2.putText(canvas, f"{a.scene}  t={t:5.2f}s  {'lerp+slerp' if interpolate else 'keyframes'}",
+                            (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+                video.write(np.ascontiguousarray(canvas))
+            if n % 100 == 0:
+                print(f"  t={t:5.2f}s / {t_end:.2f}s")
+    finally:
+        for s in sensors:
+            s.stop()
+        client.apply_batch_sync([carla.command.DestroyActor(x.id) for x in sensors + [o[1] for o in objs]], False)
+        world.apply_settings(original)
+        if video:
+            video.close()
+
+    with open(os.path.join(out_dir, "replay_errors.csv"), "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else ["instance_token"])
+        w.writeheader()
+        w.writerows(rows)
+
+    by_cat = defaultdict(list)
+    for r in rows:
+        by_cat[r["category"]].append(r)
+    summary = {
+        "scene": a.scene, "map": wmap.name, "anchor_spawn_point": anchor_idx,
+        "ego_on_driving_lane_pct": round(100 * score, 1), "interpolate": interpolate,
+        "match_size": not a.no_match_size, "seconds": round(t_end, 2), "ticks": len(times),
+        "instances_replayed": len(objs) - (1 if ego_actor else 0), "dropped": len(dropped),
+        "spawn_failed": spawn_failed, "per_category": {}}
+    for cat, rs in sorted(by_cat.items()):
+        gaps = np.array([r["ground_gap_m"] for r in rs if r["ground_gap_m"] is not None])
+        offr = [r["off_road"] for r in rs if r["off_road"] is not None]
+        summary["per_category"][cat] = {
+            "keyframe_boxes": len(rs),
+            "center_err_m_max": round(max(r["center_err_m"] for r in rs), 4),
+            "rot_err_deg_max": round(max(r["rot_err_deg"] for r in rs), 3),
+            "ground_gap_m_median": round(float(np.median(gaps)), 2) if len(gaps) else None,
+            "floating_or_sunk_pct": round(100 * float(np.mean(np.abs(gaps) > 0.3)), 1) if len(gaps) else None,
+            "no_ground_pct": round(100 * (1 - len(gaps) / len(rs)), 1),
+            "off_road_pct": round(100 * float(np.mean(offr)), 1) if offr else None}
+    with open(os.path.join(out_dir, "summary.json"), "w") as f:
+        json.dump(summary, f, indent=1)
+    print(json.dumps(summary, indent=1))
+    print("->", out_dir)
+
+
+if __name__ == "__main__":
+    main()

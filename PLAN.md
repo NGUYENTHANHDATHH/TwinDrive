@@ -192,6 +192,8 @@ Xong, xem [PHASE_1.md](PHASE_1.md). Hệ ego0 → CARLA (lật `y`, đổi chi�
 
 ### Phase 2: Replay + tinh chỉnh quỹ đạo bằng LiDAR / radar
 
+**Trạng thái (MVP):** `replay.py` chạy được trên scene-0061 (19 s, 223 vật thể, video H.264). Đã có: chọn anchor theo spawn point giữ quỹ đạo ego trên làn nhiều nhất, synchronous 0.05 s, lerp + SLERP (`--no-interpolate` cho baseline), actor pool, sai số `from_carla` tại keyframe (= 0), khoảng hở đáy box – mặt đất, % xe ra khỏi làn. **Phát hiện:** (1) hệ `ego0` phải bỏ pitch/roll của ego đầu tiên (`level()`), nếu không cả cảnh nghiêng theo (scene-0061: 0.6°); (2) nuScenes giữ `z` ego = 0 nhưng box có cao độ thật của đường dốc, nên ~50% vật lơ lửng > 0.3 m trên map CARLA phẳng → cần `ground_snap`. **Chưa làm:** `refine_traj`, `ground_snap`, BEV IoU, penetration, anchor theo cả quỹ đạo vật thể.
+
 - **Input:** output Phase 1, chuỗi `ego_pose`, LiDAR sweep 20 Hz và radar 13 Hz của scene, anchor (mức A).
 - **Logic:**
   1. **Chọn anchor:** chiếu quỹ đạo ego (đệm ±15 m) lên map bằng `carla_map.get_waypoint(...)`, chọn anchor ít đâm nhà / rơi khỏi map nhất (ưu tiên `Town10HD`, `Town03`, `Town05`).

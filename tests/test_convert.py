@@ -98,14 +98,16 @@ class StubNusc:
     def __init__(self):
         ego_rot = yaw_quat(90)
         self.tables = {
-            "scene": {"sc": {"first_sample_token": "s1"}},
+            "scene": {"sc": {"first_sample_token": "s1", "last_sample_token": "s2"}},
             "sample": {
                 "s1": {"timestamp": 1_000_000, "next": "s2", "anns": ["a1", "a2"],
                        "data": {"LIDAR_TOP": "sd1"}},
                 "s2": {"timestamp": 1_500_000, "next": "", "anns": ["a3", "a4"],
                        "data": {"LIDAR_TOP": "sd2"}},
             },
-            "sample_data": {"sd1": {"ego_pose_token": "e1"}, "sd2": {"ego_pose_token": "e2"}},
+            "sample_data": {"sd1": {"ego_pose_token": "e1", "timestamp": 1_000_000, "next": "sd2"},
+                            "sd2": {"ego_pose_token": "e2", "timestamp": 1_500_000, "next": "sd3"},
+                            "sd3": {"ego_pose_token": "e2", "timestamp": 1_550_000, "next": ""}},
             "ego_pose": {"e1": {"translation": [100, 200, 0], "rotation": ego_rot},
                          "e2": {"translation": [100, 205, 0], "rotation": ego_rot}},
             "sample_annotation": {
@@ -166,6 +168,61 @@ def test_barrier_size_match_uses_width_as_length():
                            {"id": "static.prop.deep", "extent": [0.3, 1.0, 0.5], "location": [0, 0, 0.5]}]}
     bp = cv.pick_blueprint("movable_object.barrier", [2.0, 0.6, 1.0], catalog, True)
     assert bp["id"] == "static.prop.long"
+
+
+# ---------- Phase 2: interpolation, anchor, ego track ----------
+
+def test_slerp_takes_short_path_across_sign_flip():
+    q0 = yaw_quat(170)
+    q1 = -np.array(yaw_quat(-170))           # same as yaw -170 deg but in the other hemisphere
+    mid = cv.slerp(q0, q1, 0.5)
+    # short way from 170 to -170 crosses 180, not 0
+    assert abs(abs(math.degrees(2 * math.atan2(mid[3], mid[0]))) - 180) < 1e-6
+
+
+def test_pose_at_interpolates_and_holds():
+    track = [(0.0, [0, 0, 0], yaw_quat(0)), (1.0, [10, 0, 0], yaw_quat(90))]
+    c, q = cv.pose_at(track, 0.5)
+    assert np.allclose(c, [5, 0, 0])
+    assert np.allclose(cv.quat_to_matrix(q), cv.quat_to_matrix(yaw_quat(45)))
+    c, _ = cv.pose_at(track, 0.5, interpolate=False)       # baseline holds the last keyframe
+    assert np.allclose(c, [0, 0, 0])
+    c, _ = cv.pose_at(track, 1.0)                          # exactly on a keyframe
+    assert np.allclose(c, [10, 0, 0])
+    assert cv.pose_at(track, -0.1) is None and cv.pose_at(track, 1.1) is None
+
+
+def test_anchor_round_trip():
+    rng = np.random.default_rng(2)
+    for _ in range(200):
+        origin, euler = rng.uniform(-50, 50, 3), tuple(rng.uniform([-30, -179, -30], [30, 179, 30]))
+        anchor, ayaw = rng.uniform(-200, 200, 3), rng.uniform(-180, 180)
+        wl, we = cv.local_to_world(origin, euler, anchor, ayaw)
+        lo, le = cv.world_to_local(wl, we, anchor, ayaw)
+        assert np.allclose(lo, origin)
+        assert np.allclose(cv.carla_rotation_matrix(*le), cv.carla_rotation_matrix(*euler))
+
+
+def test_anchor_yaw_turns_local_forward():
+    wl, (_, yaw, _) = cv.local_to_world([10, 0, 0], (0, 0, 0), [100, 50, 0], 90)
+    assert np.allclose(wl, [100, 60, 0]) and yaw == pytest.approx(90)  # CARLA yaw 90 = +y
+
+
+def test_level_keeps_yaw_drops_pitch_roll():
+    # yaw 30, then pitch, then roll (body axes): the forward axis still heads 30 deg on the ground
+    tilt = cv.matrix_to_quat(cv.quat_to_matrix(yaw_quat(30)) @ cv.quat_to_matrix([math.cos(0.005), 0.0, 0.005, 0.0])
+                             @ cv.quat_to_matrix([math.cos(0.01), 0.01, 0.0, 0.0]))
+    assert np.allclose(cv.quat_to_matrix(cv.level(tilt)), cv.quat_to_matrix(yaw_quat(30)))
+    # a box on level ground 20 m ahead keeps its height in the level ego0 frame
+    c, _ = cv.global_to_ego0([20 * math.cos(math.radians(30)), 20 * math.sin(math.radians(30)), 0.8], ID,
+                             [0, 0, 0], cv.level(tilt))
+    assert c[2] == pytest.approx(0.8) and c[0] == pytest.approx(20)
+
+
+def test_ego_track_starts_at_origin_and_moves_forward():
+    track = cv.ego_track(StubNusc(), "sc")
+    assert [round(t, 2) for t, *_ in track] == [0.0, 0.5]   # sd3 is after the last sample
+    assert np.allclose(track[0][1], 0) and np.allclose(track[1][1], [5, 0, 0])
 
 
 def test_missing_group_is_dropped():
