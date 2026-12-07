@@ -9,7 +9,9 @@ vehicles off the driving lanes.
 Usage (CARLA server running; switches it to synchronous mode while replaying, restored at the end):
   python replay.py --dataroot /workspace/data/nuscenes --scene scene-0061 --catalog blueprints.json
 Outputs in out/replay/<scene>/: replay_errors.csv, summary.json, replay.mp4 (chase + top view).
-Not yet (PLAN.md Phase 2): refine_traj (LiDAR/radar), ground_snap, BEV IoU, penetration.
+ground_snap (default; --no-ground-snap for the baseline) moves each box so its bottom sits on the
+CARLA ground: nuScenes boxes carry the real road height while the ego z is always 0 and the map is flat.
+Not yet (PLAN.md Phase 2): refine_traj (LiDAR/radar), BEV IoU, penetration.
 """
 import argparse
 import csv
@@ -67,6 +69,29 @@ def choose_anchor(world_map, ego_box, index=None):
     return best
 
 
+def ground_z_below(world, x, y, z_from):
+    """First ground surface (road, sidewalk, terrain...) below (x, y, z_from), or None."""
+    for p in world.cast_ray(carla.Location(x, y, z_from), carla.Location(x, y, z_from - 22)):
+        if p.label in GROUND_LABELS:
+            return p.location.z
+    return None
+
+
+def snap_track(world, track, height, anchor_loc, anchor_yaw):
+    """ground_snap: shift each keyframe's box z so its bottom sits on the CARLA ground under it.
+    The ray starts 2 m above the box bottom, so overpasses above the object are ignored.
+    Returns (snapped track, [dz per keyframe] with None where no ground was found)."""
+    out, dzs = [], []
+    for f in track:
+        w = cv.local_to_world(cv.S @ np.asarray(f[1], float), (0, 0, 0), anchor_loc, anchor_yaw)[0]
+        bottom = w[2] - height / 2
+        g = ground_z_below(world, float(w[0]), float(w[1]), float(bottom + 2.0))
+        dz = None if g is None else g - bottom
+        dzs.append(dz)
+        out.append((f[0], np.asarray(f[1], float) + [0.0, 0.0, dz or 0.0], *f[2:]))
+    return out, dzs
+
+
 def ground_gap(world, center, height):
     """Box bottom minus the first ground surface under the box center (m). None if no ground."""
     top = carla.Location(center.x, center.y, center.z + height)
@@ -118,11 +143,12 @@ def main():
     ap.add_argument("--anchor", type=int, help="spawn point index; default: best fit for the ego path")
     ap.add_argument("--no-interpolate", action="store_true", help="baseline: hold keyframes, no lerp/SLERP")
     ap.add_argument("--no-match-size", action="store_true", help="baseline: default blueprint per group")
+    ap.add_argument("--no-ground-snap", action="store_true", help="baseline: keep nuScenes z (flat ego0 plane)")
     ap.add_argument("--no-video", action="store_true")
     ap.add_argument("--max-seconds", type=float, help="replay only the first N seconds")
     ap.add_argument("--out", default="out/replay")
     a = ap.parse_args()
-    interpolate = not a.no_interpolate
+    interpolate, ground_snap = not a.no_interpolate, not a.no_ground_snap
 
     nusc = NuScenes(version=a.version, dataroot=a.dataroot, verbose=False)
     scene_token = next((s["token"] for s in nusc.scene if s["name"] == a.scene), None)
@@ -150,17 +176,27 @@ def main():
     score, anchor_idx, anchor_loc, anchor_yaw = choose_anchor(wmap, ego, a.anchor)
     print(f"anchor: spawn point {anchor_idx} on {wmap.name}, ego path on driving lanes {100 * score:.0f}%")
 
+    items = [("ego", ego_bp, ego, "ego", EGO_SIZE)] + \
+            [(inst, by_id[tr[0][5]], tr, tr[0][4], tr[0][3]) for inst, tr in tracks.items()]
+    gt_tracks, snap_dz = {key: tr for key, _, tr, _, _ in items}, {}
+    if ground_snap:
+        snapped = []
+        for key, bp, tr, cat, size in items:
+            tr_s, snap_dz[key] = snap_track(world, tr, size[2], anchor_loc, anchor_yaw)
+            snapped.append((key, bp, tr_s, cat, size))
+        items = snapped
+        found = [d for ds in snap_dz.values() for d in ds if d is not None]
+        n_all = sum(len(ds) for ds in snap_dz.values())
+        print(f"ground_snap: {len(found)}/{n_all} keyframe boxes found ground, median |dz| {np.median(np.abs(found)):.2f} m")
+
+    # objects: [(key, actor, blueprint entry, yaw offset, replay track, category, size, park spot)]
+    objs, sensors, spawn_failed, rows = [], [], [], []
+    video = None
     original = world.get_settings()
     settings = world.get_settings()
     settings.synchronous_mode, settings.fixed_delta_seconds = True, DT
-    world.apply_settings(settings)
-
-    # objects: [(key, actor, blueprint entry, yaw offset, track, category, size)]
-    objs, sensors, spawn_failed, rows = [], [], [], []
-    video = None
+    world.apply_settings(settings)  # restored in `finally`, so a crash never leaves the shared server synchronous
     try:
-        items = [("ego", ego_bp, ego, "ego", EGO_SIZE)] + \
-                [(inst, by_id[tr[0][5]], tr, tr[0][4], tr[0][3]) for inst, tr in tracks.items()]
         for i, (key, bp, tr, cat, size) in enumerate(items):
             park = carla.Location(float(anchor_loc[0]) + (i % 25) * 20, float(anchor_loc[1]) + (i // 25) * 20, PARK_Z)
             actor = world.try_spawn_actor(lib.find(bp["id"]), carla.Transform(park))
@@ -207,9 +243,11 @@ def main():
             if t in keyset:
                 snap = world.get_snapshot()
                 for key, actor, bp, off, tr, cat, size, park in objs:
-                    gt = next((f for f in tr if abs(f[0] - t) < 1e-6), None)
-                    if gt is None:
+                    k = next((j for j, f in enumerate(gt_tracks[key]) if abs(f[0] - t) < 1e-6), None)
+                    if k is None:
                         continue
+                    gt = gt_tracks[key][k]  # original annotation: ground_snap shows up as a z error here
+                    dz = snap_dz[key][k] if ground_snap else None
                     tf = snap.find(actor.id).get_transform()
                     lo, le = cv.world_to_local((tf.location.x, tf.location.y, tf.location.z),
                                                (tf.rotation.pitch, tf.rotation.yaw, tf.rotation.roll),
@@ -227,6 +265,7 @@ def main():
                                  "center_err_m": float(np.abs(c - np.asarray(gt[1])).max()),
                                  "rot_err_deg": float(rot_err),
                                  "ground_gap_m": None if gap is None else round(gap, 3),
+                                 "snap_dz_m": None if dz is None else round(dz, 3),
                                  "off_road": off_road})
 
             if video:
@@ -260,16 +299,18 @@ def main():
         by_cat[r["category"]].append(r)
     summary = {
         "scene": a.scene, "map": wmap.name, "anchor_spawn_point": anchor_idx,
-        "ego_on_driving_lane_pct": round(100 * score, 1), "interpolate": interpolate,
+        "ego_on_driving_lane_pct": round(100 * score, 1), "interpolate": interpolate, "ground_snap": ground_snap,
         "match_size": not a.no_match_size, "seconds": round(t_end, 2), "ticks": len(times),
         "instances_replayed": len(objs) - (1 if ego_actor else 0), "dropped": len(dropped),
         "spawn_failed": spawn_failed, "per_category": {}}
     for cat, rs in sorted(by_cat.items()):
         gaps = np.array([r["ground_gap_m"] for r in rs if r["ground_gap_m"] is not None])
         offr = [r["off_road"] for r in rs if r["off_road"] is not None]
+        dzs = [abs(r["snap_dz_m"]) for r in rs if r["snap_dz_m"] is not None]
         summary["per_category"][cat] = {
             "keyframe_boxes": len(rs),
             "center_err_m_max": round(max(r["center_err_m"] for r in rs), 4),
+            "snap_dz_m_median_abs": round(float(np.median(dzs)), 2) if dzs else None,
             "rot_err_deg_max": round(max(r["rot_err_deg"] for r in rs), 3),
             "ground_gap_m_median": round(float(np.median(gaps)), 2) if len(gaps) else None,
             "floating_or_sunk_pct": round(100 * float(np.mean(np.abs(gaps) > 0.3)), 1) if len(gaps) else None,
