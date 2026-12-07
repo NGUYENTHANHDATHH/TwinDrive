@@ -228,3 +228,23 @@ def test_ego_track_starts_at_origin_and_moves_forward():
 def test_missing_group_is_dropped():
     assert cv.pick_blueprint("vehicle.truck", [2.5, 8, 3], CATALOG, True) is None
     assert cv.pick_blueprint("vehicle.trailer", [2.5, 8, 3], CATALOG, True) is None
+
+
+def test_bev_iou():
+    a = ([0.0, 0.0, 0.0], ID, [2.0, 4.0, 1.5])
+    assert cv.bev_iou(a, a) == pytest.approx(1.0)
+    assert cv.bev_iou(a, ([2.0, 0.0, 0.0], ID, [2.0, 4.0, 1.5])) == pytest.approx(1 / 3)  # half length shift
+    assert cv.bev_iou(a, ([0.0, 0.0, 0.0], yaw_quat(90), [2.0, 4.0, 1.5])) == pytest.approx(4 / 12)
+    assert cv.bev_iou(a, ([10.0, 0.0, 0.0], ID, [2.0, 4.0, 1.5])) == 0.0
+
+
+def test_overlaps_needs_bev_and_height():
+    box = lambda x, z: ([x, 0.0, z], ID, [2.0, 4.0, 1.5])
+    o = cv.overlaps({"a": box(0, 0), "b": box(3, 0), "c": box(0, 3), "d": box(20, 0)})
+    assert set(o) == {("a", "b")} and o[("a", "b")] == pytest.approx(0.25)  # c is above a, d far away
+
+
+def test_blueprint_size_barrier_swaps_length():
+    bp = {"extent": [1.0, 0.25, 0.5]}
+    assert cv.blueprint_size(bp) == [0.5, 2.0, 1.0]
+    assert cv.blueprint_size(bp, 90.0) == [2.0, 0.5, 1.0]

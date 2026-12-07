@@ -11,7 +11,9 @@ Usage (CARLA server running; switches it to synchronous mode while replaying, re
 Outputs in out/replay/<scene>/: replay_errors.csv, summary.json, replay.mp4 (chase + top view).
 ground_snap (default; --no-ground-snap for the baseline) moves each box so its bottom sits on the
 CARLA ground: nuScenes boxes carry the real road height while the ego z is always 0 and the map is flat.
-Not yet (PLAN.md Phase 2): BEV IoU, penetration. refine_traj was tried in refine.py and lost to lerp.
+Per keyframe box also BEV IoU (replayed actor box, i.e. blueprint size, vs the annotation), and
+penetration: pairs of replayed boxes overlapping in BEV and height, minus pairs that already overlap
+in the annotations (rider + bicycle). refine_traj was tried in refine.py and lost to lerp.
 """
 import argparse
 import csv
@@ -99,6 +101,24 @@ def ground_gap(world, center, height):
         if p.label in GROUND_LABELS:
             return center.z - height / 2 - p.location.z
     return None
+
+
+def penetration(kf_boxes, cat_of, worst=10):
+    """Overlapping replayed boxes at the keyframes, not counting pairs that overlap in the annotations."""
+    n_rep = n_gt = 0
+    new = []
+    for t, (rep, gt) in sorted(kf_boxes.items()):
+        r, g = cv.overlaps(rep), cv.overlaps(gt)
+        n_rep, n_gt = n_rep + len(r), n_gt + len(g)
+        new += [(frac, t, a, b) for (a, b), frac in r.items() if (a, b) not in g]
+    pairs = defaultdict(int)
+    for _, _, a, b in new:
+        pairs[tuple(sorted((cat_of[a], cat_of[b])))] += 1
+    return {"keyframes": len(kf_boxes), "replay_pair_boxes": n_rep, "annotated_pair_boxes": n_gt,
+            "new_pair_boxes": len(new), "new_instance_pairs": len({(a, b) for _, _, a, b in new}),
+            "new_by_category": {" + ".join(k): v for k, v in sorted(pairs.items(), key=lambda kv: -kv[1])},
+            "worst": [{"t": round(t, 3), "a": a, "b": b, "cat_a": cat_of[a], "cat_b": cat_of[b],
+                       "overlap_of_smaller": round(f, 2)} for f, t, a, b in sorted(new, reverse=True)[:worst]]}
 
 
 class Video:
@@ -223,7 +243,7 @@ def main():
                 sensors.append(cam)
             video = Video(os.path.join(out_dir, "replay.mp4"), CHASE[0] + TOP, CHASE[1], int(round(1 / DT)))
 
-        visible = {}
+        visible, kf_boxes = {}, defaultdict(lambda: ({}, {}))  # t -> (replayed boxes, annotated boxes)
         for n, t in enumerate(times):
             batch = []
             for key, actor, bp, off, tr, cat, size, park in objs:
@@ -253,6 +273,8 @@ def main():
                                                (tf.rotation.pitch, tf.rotation.yaw, tf.rotation.roll),
                                                anchor_loc, anchor_yaw)
                     c, q = cv.from_carla(lo, le, bp["location"], off)
+                    rep_box, gt_box = (c, q, cv.blueprint_size(bp, off)), (np.asarray(gt[1], float), gt[2], size)
+                    kf_boxes[t][0][key], kf_boxes[t][1][key] = rep_box, gt_box
                     rot_err = np.degrees(np.arccos(np.clip(
                         (np.trace(cv.quat_to_matrix(q).T @ cv.quat_to_matrix(gt[2])) - 1) / 2, -1, 1)))
                     center = tf.transform(carla.Location(*map(float, bp["location"])))
@@ -264,6 +286,7 @@ def main():
                     rows.append({"instance_token": key, "category": cat, "blueprint": bp["id"], "t": round(t, 3),
                                  "center_err_m": float(np.abs(c - np.asarray(gt[1])).max()),
                                  "rot_err_deg": float(rot_err),
+                                 "bev_iou": round(cv.bev_iou(rep_box, gt_box), 3),
                                  "ground_gap_m": None if gap is None else round(gap, 3),
                                  "snap_dz_m": None if dz is None else round(dz, 3),
                                  "off_road": off_road})
@@ -302,7 +325,8 @@ def main():
         "ego_on_driving_lane_pct": round(100 * score, 1), "interpolate": interpolate, "ground_snap": ground_snap,
         "match_size": not a.no_match_size, "seconds": round(t_end, 2), "ticks": len(times),
         "instances_replayed": len(objs) - (1 if ego_actor else 0), "dropped": len(dropped),
-        "spawn_failed": spawn_failed, "per_category": {}}
+        "spawn_failed": spawn_failed, "penetration": penetration(kf_boxes, {o[0]: o[5] for o in objs}),
+        "per_category": {}}
     for cat, rs in sorted(by_cat.items()):
         gaps = np.array([r["ground_gap_m"] for r in rs if r["ground_gap_m"] is not None])
         offr = [r["off_road"] for r in rs if r["off_road"] is not None]
@@ -312,6 +336,8 @@ def main():
             "center_err_m_max": round(max(r["center_err_m"] for r in rs), 4),
             "snap_dz_m_median_abs": round(float(np.median(dzs)), 2) if dzs else None,
             "rot_err_deg_max": round(max(r["rot_err_deg"] for r in rs), 3),
+            "bev_iou_median": round(float(np.median([r["bev_iou"] for r in rs])), 3),
+            "bev_iou_min": round(min(r["bev_iou"] for r in rs), 3),
             "ground_gap_m_median": round(float(np.median(gaps)), 2) if len(gaps) else None,
             "floating_or_sunk_pct": round(100 * float(np.mean(np.abs(gaps) > 0.3)), 1) if len(gaps) else None,
             "no_ground_pct": round(100 * (1 - len(gaps) / len(rs)), 1),

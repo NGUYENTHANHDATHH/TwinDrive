@@ -190,6 +190,50 @@ def world_to_local(location, euler, anchor_loc, anchor_yaw):
     return Ra.T @ (np.asarray(location, float) - np.asarray(anchor_loc, float)), carla_euler(Ra.T @ carla_rotation_matrix(*euler))
 
 
+# ---------- Phase 2: box metrics (boxes = (center, quat, [w, l, h]), nuScenes convention) ----------
+
+def blueprint_size(bp, yaw_off=0.0):
+    """Catalog entry -> the actor's box as nuScenes [w, l, h] (barriers: actor x lies along box y)."""
+    l, w, h = (2 * float(e) for e in bp["extent"])
+    return [l, w, h] if yaw_off else [w, l, h]
+
+
+def bev_corners(center, quat, size):
+    R = quat_to_matrix(quat)[:2, :2]
+    w, l = size[0], size[1]
+    return np.asarray(center, float)[:2] + (np.array([[l, w], [l, -w], [-l, -w], [-l, w]]) / 2) @ R.T
+
+
+def bev_intersection(a, b):
+    import cv2  # only needed for the Phase 2 metrics
+    area, _ = cv2.intersectConvexConvex(bev_corners(*a).astype(np.float32), bev_corners(*b).astype(np.float32))
+    return max(float(area), 0.0)
+
+
+def bev_iou(a, b):
+    """Bird's-eye-view IoU of two boxes (yaw from the full rotation, height ignored)."""
+    inter = bev_intersection(a, b)
+    return inter / (a[2][0] * a[2][1] + b[2][0] * b[2][1] - inter)
+
+
+def overlaps(boxes, min_area=0.01):
+    """Penetration: {(key_a, key_b): BEV overlap area / smaller footprint} for every pair of boxes
+    that overlap in BEV by more than min_area m^2 and also overlap in height. boxes: {key: box}."""
+    keys, out = list(boxes), {}
+    for i, ka in enumerate(keys):
+        ca, _, sa = boxes[ka]
+        for kb in keys[i + 1:]:
+            cb, _, sb = boxes[kb]
+            if np.linalg.norm(np.subtract(ca[:2], cb[:2])) > (math.hypot(*sa[:2]) + math.hypot(*sb[:2])) / 2:
+                continue
+            if abs(ca[2] - cb[2]) >= (sa[2] + sb[2]) / 2:
+                continue
+            area = bev_intersection(boxes[ka], boxes[kb])
+            if area > min_area:
+                out[(ka, kb)] = area / min(sa[0] * sa[1], sb[0] * sb[1])
+    return out
+
+
 def ego_track(nusc, scene_token):
     """Ego pose (rear-axle origin) in ego0 at every LIDAR_TOP sample_data (20 Hz) of the scene:
     [(t, center, quat)], t in seconds from the first sample, same frame as convert_scene()."""
