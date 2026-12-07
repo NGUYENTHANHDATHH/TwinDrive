@@ -24,8 +24,8 @@ Commit `6f535e9`, nhánh `main`.
 | Hàm                                                                           | Làm gì                                                                                                                                  |
 | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `global_to_ego0(center, quat, ego_t, ego_q)` / `ego0_to_global(...)`          | Bước 1 của plan và phép ngược                                                                                                           |
-| `to_carla(center, quat, bbox_location)` → `(origin, (pitch, yaw, roll))`      | Bước 2–3: tâm box ở ego0 → origin actor CARLA. Trừ `R·bbox.location`                                                                    |
-| `from_carla(location, rotation, bbox_location)` → `(center, quat)`            | Ngược của `to_carla`. Dùng ở Phase 2 bước 6 để đo sai số                                                                                |
+| `to_carla(center, quat, bbox_location, yaw_offset)` → `(origin, (pitch, yaw, roll))` | Bước 2–3: tâm box ở ego0 → origin actor CARLA. Trừ `R·bbox.location`. `yaw_offset = yaw_offset(category)`                          |
+| `from_carla(location, rotation, bbox_location, yaw_offset)` → `(center, quat)` | Ngược của `to_carla`, trả lại đúng box nuScenes. Dùng ở Phase 2 bước 6 để đo sai số                                                   |
 | `carla_rotation_matrix(p, y, r)` / `carla_euler(R)`                           | Ma trận quay giống `carla.Transform.get_matrix()` và phép ngược. Không dùng scipy (scipy giả định tay phải). Phase 3 dùng lại được      |
 | `pick_blueprint(category, size, catalog, match_size)`                         | Bước 4–5: `match_size=True` (pilot) chọn blueprint có kích thước gần nhất; `False` (baseline) lấy blueprint đầu tiên theo id trong nhóm |
 | `convert_scene(nusc, scene_token, catalog, match_size)` → `(tracks, dropped)` | Chạy cả scene                                                                                                                           |
@@ -34,6 +34,7 @@ Commit `6f535e9`, nhánh `main`.
 - `dropped = [{instance_token, category, reason}]`, mỗi instance bị bỏ chỉ ghi một lần.
 - `nusc` chỉ cần có `.get(table, token)`, nên dùng được cả đối tượng `NuScenes` thật lẫn stub trong test.
 - Mỗi instance được chọn blueprint **một lần** ở lần xuất hiện đầu và giữ nguyên suốt scene.
+- **Barrier xoay 90°:** nuScenes đo chiều dài barrier theo trục y của box (`size` có `w > l`, scene-0061: trung vị 2.01 × 0.68 m), còn barrier CARLA dài theo trục x. `GROUP_YAW_OFFSET = {"barrier": 90}`: `to_carla`/`from_carla` xoay khung box sang khung actor, `pick_blueprint` so chiều x của blueprint với `w`. `tracks` vẫn giữ quat của box gốc; Phase 2 phải truyền `yaw_offset(category)` vào cả `to_carla` lẫn `from_carla`.
 
 ### Ánh xạ category → nhóm blueprint (`CATEGORY_GROUP`)
 
