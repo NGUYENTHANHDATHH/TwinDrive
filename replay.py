@@ -11,6 +11,8 @@ Usage (CARLA server running; switches it to synchronous mode while replaying, re
 Outputs in out/replay/<scene>/: replay_errors.csv, summary.json, replay.mp4 (chase + top view).
 ground_snap (default; --no-ground-snap for the baseline) moves each box so its bottom sits on the
 CARLA ground: nuScenes boxes carry the real road height while the ego z is always 0 and the map is flat.
+Anchor (default --anchor-mode objects): the driving-lane spot that keeps the ego path and the annotated
+vehicles on driving lanes; --anchor-mode ego is the old spawn-point fit for the ego path only.
 Per keyframe box also BEV IoU (replayed actor box, i.e. blueprint size, vs the annotation), and
 penetration: pairs of replayed boxes overlapping in BEV and height, minus pairs that already overlap
 in the annotations (rider + bicycle). refine_traj was tried in refine.py and lost to lerp.
@@ -53,22 +55,45 @@ def ego_box_track(ego):
     return [(t, np.asarray(c) + cv.quat_to_matrix(q) @ EGO_CENTER, q) for t, c, q in ego]
 
 
-def choose_anchor(world_map, ego_box, index=None):
-    """Spawn point that keeps the most ego positions on a driving lane (PLAN.md Phase 2 step 1).
-    Returns (score, spawn_index, anchor_location, anchor_yaw); anchor z is the road surface."""
-    pts = [cv.S @ c for _, c, _ in ego_box[::10]]  # every 0.5 s, CARLA axes, relative to ego0
+def lane_share(world_map, local_xy, anchor_loc, anchor_yaw):
+    """Share of points (CARLA axes, relative to ego0) on a driving lane for this anchor (exact, via get_waypoint)."""
+    if not len(local_xy):
+        return None
+    on = sum(world_map.get_waypoint(carla.Location(*map(float, cv.local_to_world((x, y, 0), (0, 0, 0), anchor_loc, anchor_yaw)[0])),
+                                    project_to_road=False, lane_type=carla.LaneType.Driving) is not None
+             for x, y in local_xy)
+    return on / len(local_xy)
+
+
+def spawn_anchor(world_map, ego_xy, index=None):
+    """Baseline: spawn point that keeps the most ego positions on a driving lane.
+    Returns (spawn_index, anchor_location, anchor_yaw); anchor z is the road surface."""
     best = None
     for i, sp in enumerate(world_map.get_spawn_points()):
         if index is not None and i != index:
             continue
         road = world_map.get_waypoint(sp.location).transform.location
         loc, yaw = np.array([sp.location.x, sp.location.y, road.z]), sp.rotation.yaw
-        on = sum(world_map.get_waypoint(carla.Location(*map(float, cv.local_to_world(p, (0, 0, 0), loc, yaw)[0])),
-                                        project_to_road=False, lane_type=carla.LaneType.Driving) is not None
-                 for p in pts)
-        if best is None or on / len(pts) > best[0]:
-            best = (on / len(pts), i, loc, yaw)
-    return best
+        score = lane_share(world_map, ego_xy, loc, yaw)
+        if best is None or score > best[0]:
+            best = (score, i, loc, yaw)
+    return best[1:]
+
+
+def object_anchor(world_map, ego_xy, vehicle_xy):
+    """Driving-lane waypoint (every 1 m, facing along the lane) that keeps the most of the ego path and of
+    the annotated vehicles on driving lanes, half the weight each (PLAN.md Phase 2 step 1).
+    Scored on a rasterized lane grid so thousands of candidates take a second.
+    Returns (anchor_location, anchor_yaw, grid score)."""
+    wps = [w for w in world_map.generate_waypoints(1.0) if w.lane_type == carla.LaneType.Driving]
+    xy = np.array([[w.transform.location.x, w.transform.location.y] for w in wps])
+    yaws = [w.transform.rotation.yaw for w in wps]
+    origin, grid = cv.lane_grid(xy, yaws, [w.lane_width for w in wps], 1.0)
+    pts = np.vstack([ego_xy, vehicle_xy]) if len(vehicle_xy) else ego_xy
+    wts = np.r_[np.full(len(ego_xy), 0.5 / len(ego_xy)), np.full(len(vehicle_xy), 0.5 / max(len(vehicle_xy), 1))]         if len(vehicle_xy) else np.full(len(ego_xy), 1 / len(ego_xy))
+    score, i = max((cv.anchor_score(origin, grid, pts, wts, xy[i], yaws[i]), i) for i in range(len(wps)))
+    loc = wps[i].transform.location
+    return np.array([loc.x, loc.y, loc.z]), (yaws[i] + 180) % 360 - 180, score
 
 
 def ground_z_below(world, x, y, z_from):
@@ -160,7 +185,9 @@ def main():
     ap.add_argument("--catalog", required=True)
     ap.add_argument("--host", default="localhost")
     ap.add_argument("--port", type=int, default=2000)
-    ap.add_argument("--anchor", type=int, help="spawn point index; default: best fit for the ego path")
+    ap.add_argument("--anchor-mode", choices=("objects", "ego"), default="objects",
+                    help="objects: best lane fit for the ego path and the vehicles; ego (baseline): best spawn point for the ego path")
+    ap.add_argument("--anchor", type=int, help="force this spawn point index (implies --anchor-mode ego)")
     ap.add_argument("--no-interpolate", action="store_true", help="baseline: hold keyframes, no lerp/SLERP")
     ap.add_argument("--no-match-size", action="store_true", help="baseline: default blueprint per group")
     ap.add_argument("--no-ground-snap", action="store_true", help="baseline: keep nuScenes z (flat ego0 plane)")
@@ -193,8 +220,17 @@ def main():
     client.set_timeout(30)
     world = client.get_world()
     wmap, lib = world.get_map(), world.get_blueprint_library()
-    score, anchor_idx, anchor_loc, anchor_yaw = choose_anchor(wmap, ego, a.anchor)
-    print(f"anchor: spawn point {anchor_idx} on {wmap.name}, ego path on driving lanes {100 * score:.0f}%")
+    ego_xy = np.array([(cv.S @ c)[:2] for _, c, _ in ego[::10]])  # every 0.5 s, CARLA axes, relative to ego0
+    veh_xy = np.array([(cv.S @ f[1])[:2] for tr in tracks.values() if tr[0][4].startswith("vehicle.") for f in tr]).reshape(-1, 2)
+    anchor_mode, anchor_idx = ("ego" if a.anchor is not None else a.anchor_mode), None
+    if anchor_mode == "ego":
+        anchor_idx, anchor_loc, anchor_yaw = spawn_anchor(wmap, ego_xy, a.anchor)
+    else:
+        anchor_loc, anchor_yaw, _ = object_anchor(wmap, ego_xy, veh_xy)
+    ego_on, veh_on = lane_share(wmap, ego_xy, anchor_loc, anchor_yaw), lane_share(wmap, veh_xy, anchor_loc, anchor_yaw)
+    print(f"anchor ({anchor_mode}): {np.round(anchor_loc, 1).tolist()} yaw {anchor_yaw:.0f} on {wmap.name}"
+          f"{'' if anchor_idx is None else f', spawn point {anchor_idx}'}; on driving lanes: ego path {100 * ego_on:.0f}%, "
+          f"vehicle keyframes {'-' if veh_on is None else f'{100 * veh_on:.0f}%'}")
 
     items = [("ego", ego_bp, ego, "ego", EGO_SIZE)] + \
             [(inst, by_id[tr[0][5]], tr, tr[0][4], tr[0][3]) for inst, tr in tracks.items()]
@@ -321,8 +357,10 @@ def main():
     for r in rows:
         by_cat[r["category"]].append(r)
     summary = {
-        "scene": a.scene, "map": wmap.name, "anchor_spawn_point": anchor_idx,
-        "ego_on_driving_lane_pct": round(100 * score, 1), "interpolate": interpolate, "ground_snap": ground_snap,
+        "scene": a.scene, "map": wmap.name, "anchor_mode": anchor_mode, "anchor_spawn_point": anchor_idx,
+        "anchor_location": np.round(anchor_loc, 2).tolist(), "anchor_yaw": round(float(anchor_yaw), 2),
+        "ego_on_driving_lane_pct": round(100 * ego_on, 1),
+        "vehicles_on_driving_lane_pct": None if veh_on is None else round(100 * veh_on, 1), "interpolate": interpolate, "ground_snap": ground_snap,
         "match_size": not a.no_match_size, "seconds": round(t_end, 2), "ticks": len(times),
         "instances_replayed": len(objs) - (1 if ego_actor else 0), "dropped": len(dropped),
         "spawn_failed": spawn_failed, "penetration": penetration(kf_boxes, {o[0]: o[5] for o in objs}),

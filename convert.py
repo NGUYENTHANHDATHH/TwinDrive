@@ -234,6 +234,41 @@ def overlaps(boxes, min_area=0.01):
     return out
 
 
+# ---------- Phase 2: anchor search on a rasterized lane map ----------
+
+GRID_CELL = 0.5  # m
+
+
+def lane_grid(centers, yaws, widths, length, cell=GRID_CELL):
+    """Rasterize lane pieces (center xy, yaw deg, width m, `length` m long) into a boolean grid.
+    Returns (origin xy, grid[ix, iy]); a cell is True when any sample of a lane piece falls in it."""
+    pts = []
+    for c, yaw, w in zip(centers, yaws, widths):
+        f = np.array([math.cos(math.radians(yaw)), math.sin(math.radians(yaw))])
+        a, b = np.meshgrid(np.arange(-length / 2, length / 2 + 1e-6, cell / 2), np.arange(-w / 2, w / 2 + 1e-6, cell / 2))
+        pts.append(np.asarray(c, float) + a.reshape(-1, 1) * f + b.reshape(-1, 1) * np.array([-f[1], f[0]]))
+    pts = np.vstack(pts)
+    origin = pts.min(0)
+    idx = np.floor((pts - origin) / cell).astype(int)
+    grid = np.zeros(idx.max(0) + 1, bool)
+    grid[idx[:, 0], idx[:, 1]] = True
+    return origin, grid
+
+
+def on_grid(origin, grid, pts, cell=GRID_CELL):
+    idx = np.floor((np.asarray(pts, float) - origin) / cell).astype(int)
+    ok = (idx >= 0).all(1) & (idx < grid.shape).all(1)
+    out = np.zeros(len(idx), bool)
+    out[ok] = grid[idx[ok, 0], idx[ok, 1]]
+    return out
+
+
+def anchor_score(origin, grid, local_xy, weights, anchor_xy, anchor_yaw):
+    """Weighted share of points (CARLA axes, relative to ego0) that land on the grid for this anchor."""
+    R = carla_rotation_matrix(0.0, anchor_yaw, 0.0)[:2, :2]
+    return float(np.asarray(weights) @ on_grid(origin, grid, np.asarray(anchor_xy, float) + np.asarray(local_xy) @ R.T))
+
+
 def ego_track(nusc, scene_token):
     """Ego pose (rear-axle origin) in ego0 at every LIDAR_TOP sample_data (20 Hz) of the scene:
     [(t, center, quat)], t in seconds from the first sample, same frame as convert_scene()."""

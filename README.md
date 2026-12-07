@@ -68,7 +68,7 @@ flowchart LR
 | [`smoke_test.py`](smoke_test.py) | Phase 0: xe + camera RGB / depth / semantic + LiDAR + radar, tự chấm pass/fail | ✅ 13/13 pass trên Pod |
 | [`carla_view.py`](carla_view.py) | Xem CARLA trên trình duyệt khi server không có màn hình | ✅ |
 | [`tests/`](tests/) | Unit test | ✅ cho Phase 1 |
-| [`replay.py`](replay.py) | Phát lại cảnh trong CARLA, đo sai số tại keyframe, ghi video | 🟨 Phase 2 MVP + `ground_snap`, BEV IoU, penetration chạy được |
+| [`replay.py`](replay.py) | Phát lại cảnh trong CARLA, đo sai số tại keyframe, ghi video | 🟨 Phase 2: anchor theo quỹ đạo vật thể, `ground_snap`, BEV IoU, penetration chạy được |
 | [`refine.py`](refine.py) | Thử `refine_traj` (LiDAR/radar), kiểm tra bằng keyframe bị giấu | ⛔ Kém hơn lerp trên 10 scene mini, không dùng (xem PLAN.md Phase 2) |
 | `rig.py` | Đặt camera, LiDAR, radar đúng như xe thật hoặc theo rig khách | ⬜ Phase 3 |
 | `worldgen.py` | Đường thật từ OpenStreetMap, ghép proxy cho vật CARLA không có | ⬜ Phase 4 |

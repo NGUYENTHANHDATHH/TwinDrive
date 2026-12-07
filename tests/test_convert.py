@@ -248,3 +248,18 @@ def test_blueprint_size_barrier_swaps_length():
     bp = {"extent": [1.0, 0.25, 0.5]}
     assert cv.blueprint_size(bp) == [0.5, 2.0, 1.0]
     assert cv.blueprint_size(bp, 90.0) == [2.0, 0.5, 1.0]
+
+
+def test_lane_grid_and_anchor_score():
+    # one straight lane along world x, 0..50 m, 4 m wide
+    xs = np.arange(0.5, 50, 1.0)
+    origin, grid = cv.lane_grid([[x, 0.0] for x in xs], [0.0] * len(xs), [4.0] * len(xs), 1.0)
+    assert cv.on_grid(origin, grid, [[10.0, 0.0], [10.0, 1.8], [10.0, 3.0], [-5.0, 0.0], [60.0, 0.0]]).tolist() == \
+        [True, True, False, False, False]
+    path = np.array([[x, 0.0] for x in range(0, 30, 3)])  # 27 m straight ahead
+    w = np.full(len(path), 1 / len(path))
+    assert cv.anchor_score(origin, grid, path, w, [5.0, 0.0], 0.0) == pytest.approx(1.0)
+    assert cv.anchor_score(origin, grid, path, w, [5.0, 0.0], 90.0) == pytest.approx(0.1)  # only the start
+    # a lane along world y is matched by anchor yaw 90 (CARLA yaw turns x toward y)
+    o2, g2 = cv.lane_grid([[0.0, y] for y in xs], [90.0] * len(xs), [4.0] * len(xs), 1.0)
+    assert cv.anchor_score(o2, g2, path, w, [0.0, 5.0], 90.0) == pytest.approx(1.0)
