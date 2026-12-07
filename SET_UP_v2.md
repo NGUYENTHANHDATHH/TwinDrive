@@ -143,6 +143,26 @@ pkill -f "[c]arla-rpc-port=2010"
 
 Server cổng 2000 bật không có `-carla-rpc-port`. Chỉ người giữ Pod tắt nó.
 
+### Xem CARLA trên trình duyệt
+
+Pod không có màn hình, nên dùng [carla_view.py](carla_view.py): đặt một camera theo góc nhìn spectator và phát hình lên trình duyệt, điều khiển bằng bàn phím.
+
+```bash
+# trên Pod (terminal VS Code), cổng HTTP riêng theo cổng CARLA của bạn: 2010 → 8010
+python carla_view.py --port 2010 --http 8010
+```
+
+- Dùng VS Code Remote-SSH: VS Code tự chuyển tiếp cổng, bấm **Open in Browser** ở thông báo hiện ra (hoặc tab **Ports**).
+- Dùng terminal thường: trên máy bạn chạy `ssh -N -L 8010:localhost:8010 twindrive-pod`, rồi mở <http://localhost:8010>.
+
+Phím: `W/S` tiến lùi, `A/D` sang trái phải, `Q/E` xuống lên, mũi tên để quay, `+/-` đổi bước di chuyển. Mặc định 800×450, 8 khung/giây, JPEG chất lượng 45 (~0.7 MB/s), vừa với đường Việt Nam → Pod (~2 MB/s). Gửi nhiều hơn đường truyền chịu được thì hình bị dồn và trễ dần. Mạng tốt thì tăng `--width 1280 --height 720 --quality 70 --fps 15`.
+
+Độ trễ khi bấm phím (~1 giây) đến từ khoảng cách tới Pod (Pod hiện ở Canada), không giảm được bằng cách đổi viewer.
+
+Tắt bằng `Ctrl+C` hoặc `pkill -f "[c]arla_view.py --port 2010"`. Script tự xóa camera khỏi world khi tắt.
+
+Viewer chỉ nghe trên `127.0.0.1` của Pod: phải xem qua SSH, không mở ra internet.
+
 ## Bước 6. Chạy code Phase 1
 
 Dữ liệu dùng chung, **chỉ đọc**, không ghi vào `/workspace/data`. Ghi output vào thư mục của bạn.
