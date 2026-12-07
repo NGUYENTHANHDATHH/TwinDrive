@@ -2,7 +2,7 @@
 
 Phase 3 trong [PLAN.md](PLAN.md): đặt 6 camera + LiDAR + 5 radar giống xe thật (hoặc theo rig của khách), ghi dữ liệu, chấm metric nhóm B.
 **Trạng thái:** chạy được trên scene-0061 qua `replay.py --rig nuscenes` (194 s, 39 keyframe, 319 MB dữ liệu). Test 6 camera và test cột mốc đều pass.
-Nằm trên nhánh `phase2-replay`; lúc viết file này **chưa commit**.
+Commit `233e8b4`, nhánh `phase2-replay` (chưa merge vào `main`).
 
 ## File
 
