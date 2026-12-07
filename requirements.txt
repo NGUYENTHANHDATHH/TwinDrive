@@ -1,0 +1,7 @@
+# Python 3.10–3.12. carla must match the CARLA server version exactly.
+carla==0.9.16
+nuscenes-devkit>=1.2.0
+pyquaternion>=0.9.9
+numpy>=1.26,<2
+opencv-python>=4.11
+pytest>=8

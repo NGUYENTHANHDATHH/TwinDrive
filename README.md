@@ -73,7 +73,7 @@ flowchart LR
 | `evaluate.py` | Gom metric thành scorecard | ⬜ Phase 2–6 |
 | `config.yaml` | Cờ baseline vs pilot | ⬜ |
 
-Tài liệu: [PLAN.md](PLAN.md) (kế hoạch đầy đủ) · [PHASE_1.md](PHASE_1.md) (ghi chú code Phase 1) · [BAO_CAO_PHASE_1.md](BAO_CAO_PHASE_1.md) (báo cáo cho mentor).
+Tài liệu: [PLAN.md](PLAN.md) (kế hoạch đầy đủ) · [PHASE_1.md](PHASE_1.md) (ghi chú code Phase 1) · [BAO_CAO_PHASE_1.md](BAO_CAO_PHASE_1.md) (báo cáo cho mentor) · [SET_UP.md](SET_UP.md) (dựng Pod Runpod mới) · [SET_UP_v2.md](SET_UP_v2.md) (vào Pod chung của team bằng VS Code).
 
 ## Chạy thử
 
