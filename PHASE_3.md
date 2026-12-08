@@ -2,7 +2,7 @@
 
 Phase 3 trong [PLAN.md](PLAN.md): đặt 6 camera + LiDAR + 5 radar giống xe thật (hoặc theo rig của khách), ghi dữ liệu, chấm metric nhóm B.
 **Trạng thái:** chạy được trên scene-0061 qua `replay.py --rig nuscenes` (194 s, 39 keyframe, 319 MB dữ liệu). Test 6 camera và test cột mốc đều pass.
-Commit `233e8b4`, nhánh `phase2-replay` (chưa merge vào `main`).
+Commit `233e8b4`, nhánh `phase2-replay` (đã merge vào `main`). Trên nhánh `carla-1.0`: chạy được với CARLA 1.0 và đã replay đủ 10 scene mini (xem mục "Kết quả CARLA 1.0 trên cả 10 scene mini" bên dưới).
 
 ## File
 
@@ -78,6 +78,45 @@ Rig dựng từ nuScenes có thêm `intrinsic` và `nuscenes` (extrinsic thật)
 
 Chỉ tính các mask ≥ 100 px (theo label spec). Ratio được tính trên `(n+1)`.
 
+## Kết quả CARLA 1.0 trên cả 10 scene mini (08/12/2026)
+
+Chạy bằng `replay.py --rig nuscenes --catalog blueprints_carla1.json` trên Pod RTX 3090, Town10HD_Opt, mức `Epic`. Mỗi scene bật lại CARLA trước khi chạy (xem phần VRAM bên dưới). Ghép id ảnh instance được 100% actor ở cả 10 scene (`rig.instance_ids`). Scene-1094 và scene-1100 tự chạy ban đêm; scene-1077 ghi bản ban ngày (bản ban đêm cho số giống hệt).
+
+| Scene | Ego trên làn % | Xe trên làn % | LiDAR ratio | Radar ratio | Lệch vận tốc radar, vật đứng yên (m/s) | 2D IoU CARLA (≥ 2000 px) | 2D IoU GT, K về giữa | BEV IoU ô tô | Ô tô off-road % | Cặp mới xuyên nhau |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0061 | 100 | 65 | 1.00 | 1.00 | 0.12 | 0.61 (0.80) | 0.35 | 0.93 | 21 | 4 |
+| 0103 | 100 | 56 | 1.50 | 1.00 | 0.09 | 0.66 (0.72) | 0.49 | 0.92 | 42 | 2 |
+| 0553 | 100 | 77 | 0.88 | 0.63 | 0.00 | 0.69 (0.69) | 0.34 | 0.93 | 21 | 0 |
+| 0655 | 93 | 53 | 1.64 | 1.00 | 0.12 | 0.72 (0.76) | 0.59 | 0.94 | 47 | 0 |
+| 0757 | 100 | 88 | 1.90 | 1.00 | 0.02 | 0.77 (0.77) | 0.45 | 0.97 | 17 | 0 |
+| 0796 | 75 | 49 | 1.43 | 0.60 | 0.19 | 0.77 (0.79) | 0.47 | 0.95 | 48 | 0 |
+| 0916 | 98 | 29 | 1.50 | 1.50 | 0.14 | 0.64 (0.70) | 0.43 | 0.92 | 81 | 4 |
+| 1077 | 73 | 37 | 1.46 | 1.00 | 0.28 | 0.81 (0.83) | 0.55 | 0.93 | 61 | 0 |
+| 1094 (đêm) | 85 | 58 | 1.50 | 1.25 | 0.18 | 0.60 (0.73) | 0.45 | 0.94 | 34 | 1 |
+| 1100 (đêm) | 100 | 76 | 1.80 | 1.33 | 0.00 | 0.66 (0.70) | 0.33 | 0.92 | 13 | 1 |
+| **Trung vị** | 99 | 57 | **1.50** | **1.00** | **0.12** | **0.68 (0.74)** | **0.45** | **0.93** | 38 | 12 cặp tổng |
+
+Các ratio và vận tốc là trung vị theo vật trong từng scene. Off-road tính trên các box ô tô ở keyframe.
+
+Nhận xét:
+
+- **Ổn định qua các scene:** radar ratio (trung vị 1.0), BEV IoU ô tô (0.92–0.97) và 2D IoU CARLA với mask lớn (0.69–0.83). Pose và calibration đúng ở mọi scene.
+- **LiDAR trên 1.0 cho dư điểm:** ratio từ 0.88 đến 1.90, trung vị 1.5; trên 0.9.16, scene-0061 có trung vị 1.0. Chưa rõ do LiDAR, mesh hay Town 10 làm lại.
+- **Off-road ô tô dao động mạnh (13–81%)** và tỉ lệ xe nằm trên làn thấp ở 0916 (bãi đỗ xe) và 1077 (đường lớn Singapore). Lý do là đường thật không khớp Town 10, không phải lỗi replay. Đây là việc của `map_mode=osm` ở Phase 4.
+- **2D IoU so với GT thấp (0.33–0.59)** vì hình xe CARLA khác box nhãn, `ground_snap` và che khuất; đã giải thích ở bảng scene-0061 phía trên.
+
+Ngưỡng pass **đề xuất** cho nhóm B, lấy từ scene kém nhất trừ đi một khoảng dư. Ngưỡng này chưa được team chốt:
+
+| Metric | Ngưỡng đề xuất | Scene kém nhất |
+| --- | --- | --- |
+| 2D IoU CARLA, mask ≥ 2000 px | ≥ 0.65 | 0.69 |
+| LiDAR ratio (trung vị) | 0.5 – 2.0 | 0.88 / 1.90 |
+| Radar ratio (trung vị) | 0.5 – 2.0 | 0.60 / 1.50 |
+| Lệch vận tốc radar, vật đứng yên | ≤ 0.3 m/s | 0.28 |
+| BEV IoU ô tô | ≥ 0.9 | 0.92 |
+
+**VRAM:** ở mức `Epic`, rig 6 camera × (RGB, instance, depth) dùng tới 22.4–24.1 GB trên card 24 GB, gần như không phụ thuộc số actor. Một server chạy liền 8 lần replay đã hết VRAM ở scene-0655 (Vulkan `Out Of Memory`, server sập). Với rig này nên bật lại CARLA trước mỗi scene, hoặc dùng `--no-depth` hay `-quality-level=High`.
+
 ## Cách chạy
 
 ```bash
@@ -96,7 +135,7 @@ python replay.py --dataroot /workspace/data/nuscenes --scene scene-0061 --catalo
 - FID / KID: 39 ảnh mỗi camera là quá ít, để Phase 6.
 - Chamfer nền: cần map mức B (Phase 4).
 - Radar đang là một hình nón 120° / 100 m; ARS 408 thật có hai chế độ (gần ±60° / 70 m, xa ±9° / 250 m).
-- Ngưỡng pass cho point ratio và 2D IoU: cần đo thêm 2–3 scene.
+- Ngưỡng pass cho nhóm B: đã có đề xuất từ 10 scene trên CARLA 1.0 (xem bảng ở trên), cần team chốt.
 - Thời điểm chụp của camera nuScenes lệch so với sweep LiDAR, chưa mô phỏng.
 - Dữ liệu chỉ lưu ở keyframe (2 Hz), dù sensor chạy 20 Hz.
 - Chưa ai xem tận mắt ảnh trong `sensors/`.
@@ -105,4 +144,4 @@ python replay.py --dataroot /workspace/data/nuscenes --scene scene-0061 --catalo
 
 1. `asset_mode=proxy` cho người đi bộ, barrier và bus: IoU (BEV và 2D) và point ratio của các nhóm này đang bị kéo xuống vì asset.
 2. `map_mode=osm` để giảm off-road của truck/bus và có Chamfer.
-3. Chạy `--rig nuscenes` trên 2–3 scene nữa để đặt ngưỡng pass cho nhóm B.
+3. ~~Chạy `--rig nuscenes` trên 2–3 scene nữa để đặt ngưỡng pass cho nhóm B.~~ Đã chạy đủ 10 scene trên CARLA 1.0; còn việc chốt ngưỡng.

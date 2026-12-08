@@ -155,6 +155,7 @@ nvidia-smi    # ghi lại số VRAM thật vào bảng ở đầu file
 
 - `-quality-level`: `Low`, `Medium`, `High` hoặc `Epic` (phân biệt hoa thường, mặc định là `Epic`). Mỗi Pod chỉ có một server nên dùng `Epic`.
 - Cổng mặc định là 2000–2002, mỗi Pod chỉ chạy **một** server.
+- **VRAM:** replay với `--rig nuscenes` ở mức `Epic` dùng tới 22–24 GB trên card 24 GB. Khi chạy nhiều scene liền nhau, hãy bật lại server trước mỗi scene; một server chạy 8 lần replay liên tiếp đã sập vì Vulkan `Out Of Memory`. Nếu không cần ảnh depth thì thêm `--no-depth`.
 - Tắt server: `pkill -f CarlaUnreal` (Pod này chỉ có server của bạn).
 
 ## Bước 9. Kiểm tra code TwinDrive có chạy đúng với 1.0 không
