@@ -42,7 +42,7 @@ Rig dựng từ nuScenes có thêm `intrinsic` và `nuscenes` (extrinsic thật)
 
 | Hành vi | Hệ quả trong code |
 | --- | --- |
-| Ảnh instance: R = semantic tag, **actor id = G + 256·B** | `decode_instance`, có test |
+| Ảnh instance: R = semantic tag, **actor id = G + 256·B** | `decode_instance`, có test. CARLA 1.0 ghi id của engine (`AActor::GetUniqueID()`, Python không đọc được) thay cho actor id: `rig.instance_ids` đưa lần lượt từng actor ra trước một camera và đọc lại id, chạy được cho cả hai bản |
 | LiDAR trả `x, y, z, intensity` trong hệ sensor | `record_keyframe` chuyển sang world rồi sang ego0 |
 | Radar trả `[velocity, azimuth, altitude, depth]`, tiến lại gần thì vận tốc âm | `radar_xyz` |
 | **Actor dịch bằng transform luôn có vận tốc = 0** với radar | Vật đang chạy bị radar coi là đứng yên → thêm cột `v_track` |
@@ -53,7 +53,7 @@ Rig dựng từ nuScenes có thêm `intrinsic` và `nuscenes` (extrinsic thật)
 ## Output (`out/replay/<scene>/`)
 
 - `rig.json`: rig đã dùng.
-- `actors.json`: `actor id → instance_token, category, blueprint` (theo label spec).
+- `actors.json`: `instance id → instance_token, category, blueprint, actor_id` (theo label spec). Instance id là số `G + 256·B` trong `<CAM>_inst.png`. Trên CARLA 0.9.16 số này bằng `actor_id`; trên 1.0 thì khác (xem `rig.instance_ids`).
 - `sensors/t<giây>/`: dữ liệu mỗi keyframe, hệ tọa độ = **hệ ego nuScenes tại thời điểm đó**:
   - `<CAM>.jpg`, `<CAM>_inst.png` (BGR thô của CARLA), `<CAM>_depth.png` (uint16, đơn vị cm).
   - `LIDAR_TOP.npy`: `[x, y, z, intensity]`.

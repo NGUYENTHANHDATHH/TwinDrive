@@ -280,6 +280,10 @@ def main():
             objs.append((key, actor, bp, cv.yaw_offset(cat) if key != "ego" else 0.0, tr, cat, size, park))
         ego_actor = objs[0][1] if objs and objs[0][0] == "ego" else None
         park = carla.Location(float(anchor_loc[0]), float(anchor_loc[1]), PARK_Z)
+        if rig_cfg:  # before any sensor exists, so the few ticks per actor only render one small camera
+            inst_id = rig.instance_ids(world, [(o[1], carla.Transform(o[7])) for o in objs],
+                                       carla.Location(park.x, park.y, PARK_Z + 500))
+            print(f"instance ids: {len(inst_id)}/{len(objs)} actors identified")
         if not a.no_video:  # cameras fly with the ego frame (rear axle, on the ground)
             for name, (w, h), loc, rot in (("chase", CHASE, (-8, 0, 4), (-15, 0, 0)), ("top", (TOP, TOP), (0, 0, 60), (-90, 0, 0))):
                 sens.add(name, "sensor.camera.rgb", {"image_size_x": w, "image_size_y": h, "fov": 90},
@@ -287,9 +291,10 @@ def main():
             video = Video(os.path.join(out_dir, "replay.mp4"), CHASE[0] + TOP, CHASE[1], int(round(1 / DT)))
         if rig_cfg:
             sens.add_rig(rig_cfg, park, with_depth=not a.no_depth)
-            actor_key = {o[1].id: o[0] for o in objs}
-            with open(os.path.join(out_dir, "actors.json"), "w") as f:  # label spec: actor id <-> instance_token
-                json.dump({str(o[1].id): {"instance_token": o[0], "category": o[5], "blueprint": o[2]["id"]} for o in objs}, f, indent=1)
+            actor_key = {inst_id[o[1].id]: o[0] for o in objs if o[1].id in inst_id}
+            with open(os.path.join(out_dir, "actors.json"), "w") as f:  # label spec: instance id (G + 256 B) <-> instance_token
+                json.dump({str(inst_id[o[1].id]): {"instance_token": o[0], "category": o[5], "blueprint": o[2]["id"],
+                                                   "actor_id": o[1].id} for o in objs if o[1].id in inst_id}, f, indent=1)
         # warm-up: freshly spawned meshes render wheels-only for their first frames, and the sensors must
         # start at the first ego pose (CARLA's radar gets its own velocity from the last tick's position)
         ego_pose = cv.pose_at(ego_raw, times[0])

@@ -162,8 +162,15 @@ def bgra(image):
 
 
 def decode_instance(a):
-    """BGRA instance-segmentation image -> (semantic tag, actor id) per pixel (CARLA 0.9.16: id = G + 256 B)."""
+    """BGRA instance-segmentation image -> (semantic tag, instance id) per pixel (id = G + 256 B).
+    CARLA 0.9.16 writes actor.id; 1.0 writes the engine's AActor::GetUniqueID(): map it with instance_ids()."""
     return a[:, :, 2], a[:, :, 1].astype(np.int32) + 256 * a[:, :, 0].astype(np.int32)
+
+
+def dominant_id(ids, background):
+    """Most common id in `ids` that is not in `background`, or None."""
+    vals, n = np.unique(ids[~np.isin(ids, list(background))], return_counts=True)
+    return int(vals[n.argmax()]) if len(vals) else None
 
 
 def decode_depth(a):
@@ -280,7 +287,7 @@ def record_keyframe(out_dir, t, data, rig_cfg, ego_pose, anchor, boxes, actor_ke
 
     data: {sensor name: CARLA measurement} of this tick. ego_pose: nuScenes ego (rear axle) (center, quat)
     in ego0. anchor: (loc, yaw). boxes: (replayed boxes, annotated boxes), {key: (center, quat, [w, l, h])}
-    in ego0. actor_key: {actor id: key}. real: {"counts": {key: (n_lidar, n_radar)}, "radar": (P, V, O) real
+    in ego0. actor_key: {instance id (see instance_ids): key}. real: {"counts": {key: (n_lidar, n_radar)}, "radar": (P, V, O) real
     radar of this keyframe in ego0, "velocity": {key: v_xy or None}, "ego_velocity": v_xy}.
     Saved (ego frame = nuScenes ego frame at t): <CAM>.jpg, <CAM>_inst.png (raw CARLA BGR), <CAM>_depth.png
     (uint16 cm), <LIDAR>.npy [x, y, z, intensity], <RADAR>.npy [x, y, z, v_raw, v_comp, v_track].
@@ -437,6 +444,46 @@ class Sensors:
             a.stop()
 
 
+def instance_ids(world, actors, spot, ticks=3, size=128, fov=40.0, distance=10.0):
+    """{actor.id: id the actor has in instance-segmentation images}. CARLA 1.0 draws AActor::GetUniqueID(),
+    which Python cannot read, so each actor is shown alone to one camera at `spot` (empty sky, looking
+    along +x) and the id it draws there is read back. actors: [(actor, carla.Transform to put it back at)]
+    (get_transform() would give last tick's pose in synchronous mode). Synchronous mode only."""
+    import carla
+    bp = world.get_blueprint_library().find("sensor.camera.instance_segmentation")
+    for k, v in (("image_size_x", size), ("image_size_y", size), ("fov", fov)):
+        bp.set_attribute(k, str(v))
+    cam = world.spawn_actor(bp, carla.Transform(spot))
+    q = queue.Queue()
+    cam.listen(q.put)
+
+    def shot():
+        for _ in range(ticks):  # a mesh moved in from far away renders wheels-only for its first 2 frames
+            frame = world.tick()
+        img = q.get(timeout=20)
+        while img.frame < frame:
+            img = q.get(timeout=20)
+        return decode_instance(bgra(img))[1]
+
+    half = max(2, int(size * 0.125))
+    out = {}
+    try:
+        background = set(np.unique(shot()).tolist())
+        for a, home in actors:
+            bb = a.bounding_box.location
+            a.set_transform(carla.Transform(carla.Location(spot.x + distance - bb.x, spot.y - bb.y, spot.z - bb.z)))
+            found = dominant_id(shot()[size // 2 - half:size // 2 + half, size // 2 - half:size // 2 + half], background)
+            if found is not None:
+                out[a.id] = found
+            a.set_transform(home)
+    finally:
+        cam.stop()
+        cam.destroy()
+    if len(set(out.values())) < len(out):
+        raise RuntimeError("instance_ids: two actors read back the same id")
+    return out
+
+
 # ---------- landmark check ----------
 
 def check(host, port, rig, distance=10.0, dump=None):
@@ -478,22 +525,24 @@ def check(host, port, rig, distance=10.0, dump=None):
             R = cv.carla_rotation_matrix(0.0, yaw, 0.0)
             bb = car.bounding_box.location
             origin = target - R @ [bb.x, bb.y, bb.z]  # put the box center (not the actor origin) on the axis
-            car.set_transform(carla.Transform(carla.Location(*map(float, origin)), carla.Rotation(yaw=yaw)))
-            cars[c["name"]] = (car, target, cam_M)
+            home = carla.Transform(carla.Location(*map(float, origin)), carla.Rotation(yaw=yaw))
+            car.set_transform(home)
+            cars[c["name"]] = (car, target, cam_M, home)
+        inst_id = instance_ids(world, [(v[0], v[3]) for v in cars.values()], carla.Location(park.x, park.y, park.z + 500))
         client.apply_batch_sync(sensors.move(ego_M), False)
         for _ in range(5):  # a mesh moved in from far away renders wheels-only for its first 2 frames
             frame = world.tick()
         data = sensors.collect(frame)
         print(f"landmark: a car {distance:.0f} m along each optical axis")
         for c in rig["cameras"]:
-            car, target, cam_M = cars[c["name"]]
+            car, target, cam_M, _ = cars[c["name"]]
             W, H = c["width"], c["height"]
             uv, _ = project_carla(target[None], cam_M, W, H, c["fov"])
             _, ids = decode_instance(bgra(data[c["name"]]))
             if dump:
                 import cv2
                 cv2.imwrite(f"{dump}/{c['name']}_inst.png", bgra(data[c["name"]])[:, :, :3])
-            m = ids == car.id
+            m = ids == inst_id.get(car.id, -1)
             if not m.any():
                 print(f"{c['name']:16s} car not visible: FAIL")
                 ok = False
