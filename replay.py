@@ -19,6 +19,8 @@ sensors/ and scored against nuScenes (rig.py: LiDAR/radar point ratio, radar vel
 Per keyframe box also BEV IoU (replayed actor box, i.e. blueprint size, vs the annotation), and
 penetration: pairs of replayed boxes overlapping in BEV and height, minus pairs that already overlap
 in the annotations (rider + bicycle). refine_traj was tried in refine.py and lost to lerp.
+Night scenes (--time-of-day auto: 'night' in the scene description) put the sun below the horizon and
+the vehicles' low beams on; the weather is restored at the end.
 """
 import argparse
 import csv
@@ -199,6 +201,8 @@ def main():
     ap.add_argument("--rig", help="Phase 3: 'nuscenes' (this scene's calibration) or a rig JSON file")
     ap.add_argument("--no-depth", action="store_true", help="with --rig: skip the depth cameras")
     ap.add_argument("--max-seconds", type=float, help="replay only the first N seconds")
+    ap.add_argument("--time-of-day", choices=("auto", "day", "night"), default="auto",
+                    help="auto: night when the nuScenes scene description says 'night'")
     ap.add_argument("--out", default="out/replay")
     a = ap.parse_args()
     interpolate, ground_snap = not a.no_interpolate, not a.no_ground_snap
@@ -207,6 +211,8 @@ def main():
     scene_token = next((s["token"] for s in nusc.scene if s["name"] == a.scene), None)
     if scene_token is None:
         ap.error(f"scene {a.scene!r} not in {a.version}")
+    night = a.time_of_day == "night" or (a.time_of_day == "auto" and
+                                         "night" in nusc.get("scene", scene_token)["description"].lower())
     with open(a.catalog) as f:
         catalog = json.load(f)
     by_id = {b["id"]: b for group in catalog.values() for b in group}
@@ -265,10 +271,14 @@ def main():
     # objects: [(key, actor, blueprint entry, yaw offset, replay track, category, size, park spot)]
     objs, spawn_failed, rows, rows_b, rows_2d = [], [], [], [], []
     video, sens = None, rig.Sensors(world)
-    original = world.get_settings()
+    original, original_weather = world.get_settings(), world.get_weather()
     settings = world.get_settings()
     settings.synchronous_mode, settings.fixed_delta_seconds = True, DT
     world.apply_settings(settings)  # restored in `finally`, so a crash never leaves the shared server synchronous
+    if night:  # CARLA switches the street lights on by itself once the sun is below the horizon
+        weather = world.get_weather()
+        weather.sun_altitude_angle = -30.0
+        world.set_weather(weather)
     try:
         for i, (key, bp, tr, cat, size) in enumerate(items):
             park = carla.Location(float(anchor_loc[0]) + (i % 25) * 20, float(anchor_loc[1]) + (i // 25) * 20, PARK_Z)
@@ -277,6 +287,8 @@ def main():
                 spawn_failed.append({"instance_token": key, "category": cat, "blueprint": bp["id"]})
                 continue
             actor.set_simulate_physics(False)
+            if night and actor.type_id.startswith("vehicle."):
+                actor.set_light_state(carla.VehicleLightState(carla.VehicleLightState.Position | carla.VehicleLightState.LowBeam))
             objs.append((key, actor, bp, cv.yaw_offset(cat) if key != "ego" else 0.0, tr, cat, size, park))
         ego_actor = objs[0][1] if objs and objs[0][0] == "ego" else None
         park = carla.Location(float(anchor_loc[0]), float(anchor_loc[1]), PARK_Z)
@@ -378,6 +390,7 @@ def main():
         sens.stop()
         client.apply_batch_sync([carla.command.DestroyActor(x.id) for x in sens.actors() + [o[1] for o in objs]], False)
         world.apply_settings(original)
+        world.set_weather(original_weather)
         if video:
             video.close()
 
@@ -394,7 +407,7 @@ def main():
         "anchor_location": np.round(anchor_loc, 2).tolist(), "anchor_yaw": round(float(anchor_yaw), 2),
         "ego_on_driving_lane_pct": round(100 * ego_on, 1),
         "vehicles_on_driving_lane_pct": None if veh_on is None else round(100 * veh_on, 1), "interpolate": interpolate, "ground_snap": ground_snap,
-        "match_size": not a.no_match_size, "seconds": round(t_end, 2), "ticks": len(times),
+        "match_size": not a.no_match_size, "night": night, "seconds": round(t_end, 2), "ticks": len(times),
         "instances_replayed": len(objs) - (1 if ego_actor else 0), "dropped": len(dropped),
         "spawn_failed": spawn_failed, "penetration": penetration(kf_boxes, {o[0]: o[5] for o in objs}),
         "per_category": {}}
