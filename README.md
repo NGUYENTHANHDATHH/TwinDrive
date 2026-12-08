@@ -49,7 +49,7 @@ Chi tiết từng metric: [PLAN.md](PLAN.md#3-bộ-metrics-chấm-điểm-datase
 ```mermaid
 flowchart LR
     A[nuScenes<br/>camera · LiDAR · radar · nhãn 3D] --> B[convert.py<br/>Real → Sim]
-    B --> C[replay.py<br/>phát lại + tinh chỉnh<br/>bằng LiDAR/radar]
+    B --> C[replay.py<br/>phát lại + ground_snap]
     W[worldgen.py<br/>đường từ OSM<br/>vật thiếu → proxy] --> C
     C --> D[rig.py<br/>camera · LiDAR · radar]
     D --> E[export.py + hazards.py<br/>thời tiết × góc nhìn × nguy hiểm]
@@ -64,16 +64,19 @@ flowchart LR
 | File | Vai trò | Trạng thái |
 | --- | --- | --- |
 | [`convert.py`](convert.py) | Real → Sim: tọa độ, hướng, chọn mẫu xe, ghi vật bị bỏ | ✅ xong, 10/10 unit test |
-| [`dump_blueprints.py`](dump_blueprints.py) | Đo kích thước các mẫu xe CARLA | ✅ đã viết, chưa chạy trên CARLA |
-| [`tests/`](tests/) | Unit test | ✅ cho Phase 1 |
-| `replay.py` | Phát lại cảnh, tinh chỉnh quỹ đạo bằng LiDAR / radar | ⬜ Phase 2 |
-| `rig.py` | Đặt camera, LiDAR, radar đúng như xe thật hoặc theo rig khách | ⬜ Phase 3 |
+| [`dump_blueprints.py`](dump_blueprints.py) | Đo kích thước các mẫu xe CARLA → [`blueprints.json`](blueprints.json) | ✅ đã chạy trên CARLA 0.9.16 (9 nhóm) |
+| [`smoke_test.py`](smoke_test.py) | Phase 0: xe + camera RGB / depth / semantic + LiDAR + radar, tự chấm pass/fail | ✅ 13/13 pass trên Pod |
+| [`carla_view.py`](carla_view.py) | Xem CARLA trên trình duyệt khi server không có màn hình | ✅ |
+| [`tests/`](tests/) | Unit test | ✅ 33 test (Phase 1–3) |
+| [`replay.py`](replay.py) | Phát lại cảnh trong CARLA, đo sai số tại keyframe, ghi video | 🟨 Phase 2: anchor theo quỹ đạo vật thể, `ground_snap`, BEV IoU, penetration chạy được |
+| [`refine.py`](refine.py) | Thử `refine_traj` (LiDAR/radar), kiểm tra bằng keyframe bị giấu | ⛔ Kém hơn lerp trên 10 scene mini, không dùng (xem PLAN.md Phase 2) |
+| [`rig.py`](rig.py) | Đặt camera, LiDAR, radar đúng như xe thật hoặc theo rig khách; metric nhóm B | 🟨 Phase 3: chạy qua `replay.py --rig nuscenes`; `python rig.py --check` = test cột mốc |
 | `worldgen.py` | Đường thật từ OpenStreetMap, ghép proxy cho vật CARLA không có | ⬜ Phase 4 |
 | `variants.yaml`, `hazards.py`, `export.py` | Biến thể thời tiết / góc nhìn / nguy hiểm, xuất nhãn | ⬜ Phase 5 |
 | `evaluate.py` | Gom metric thành scorecard | ⬜ Phase 2–6 |
 | `config.yaml` | Cờ baseline vs pilot | ⬜ |
 
-Tài liệu: [PLAN.md](PLAN.md) (kế hoạch đầy đủ) · [PHASE_1.md](PHASE_1.md) (ghi chú code Phase 1) · [SET_UP.md](SET_UP.md) (dựng Pod Runpod mới) · [SET_UP_v2.md](SET_UP_v2.md) (vào Pod chung của team bằng VS Code).
+Tài liệu: [PLAN.md](PLAN.md) (kế hoạch đầy đủ) · [PHASE_1.md](PHASE_1.md) · [PHASE_2.md](PHASE_2.md) · [PHASE_3.md](PHASE_3.md) (ghi chú code từng phase) · [SET_UP.md](SET_UP.md) (dựng Pod Runpod mới) · [SET_UP_v2.md](SET_UP_v2.md) (vào Pod chung của team bằng VS Code).
 
 ## Chạy thử
 

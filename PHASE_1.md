@@ -15,7 +15,7 @@ Commit `6f535e9`, nhánh `main`.
 ## Quy ước hệ trục
 
 - **nuScenes (global / ego):** tay phải, x tiến, y trái, z lên. Quaternion `[w, x, y, z]`. `size = [width, length, height]`.
-- **ego0:** hệ ego của sample đầu tiên trong scene (lấy ego pose qua `LIDAR_TOP`).
+- **ego0:** hệ ego của sample đầu tiên trong scene (lấy ego pose qua `LIDAR_TOP`), **chỉ giữ yaw** (`level()`): global nuScenes nằm ngang, còn pitch/roll của ego đầu tiên sẽ làm nghiêng cả cảnh khi đặt lên map CARLA phẳng.
 - **CARLA:** tay trái, x tiến, y phải, z lên. `Rotation(pitch, yaw, roll)` tính bằng độ. Blueprint `extent` là nửa kích thước (x = dài, y = rộng, z = cao).
 - Đổi nuScenes → CARLA: điểm `p → S·p`, ma trận quay `R → S·R·S`, với `S = diag(1, −1, 1)`.
 

@@ -98,14 +98,16 @@ class StubNusc:
     def __init__(self):
         ego_rot = yaw_quat(90)
         self.tables = {
-            "scene": {"sc": {"first_sample_token": "s1"}},
+            "scene": {"sc": {"first_sample_token": "s1", "last_sample_token": "s2"}},
             "sample": {
                 "s1": {"timestamp": 1_000_000, "next": "s2", "anns": ["a1", "a2"],
                        "data": {"LIDAR_TOP": "sd1"}},
                 "s2": {"timestamp": 1_500_000, "next": "", "anns": ["a3", "a4"],
                        "data": {"LIDAR_TOP": "sd2"}},
             },
-            "sample_data": {"sd1": {"ego_pose_token": "e1"}, "sd2": {"ego_pose_token": "e2"}},
+            "sample_data": {"sd1": {"ego_pose_token": "e1", "timestamp": 1_000_000, "next": "sd2"},
+                            "sd2": {"ego_pose_token": "e2", "timestamp": 1_500_000, "next": "sd3"},
+                            "sd3": {"ego_pose_token": "e2", "timestamp": 1_550_000, "next": ""}},
             "ego_pose": {"e1": {"translation": [100, 200, 0], "rotation": ego_rot},
                          "e2": {"translation": [100, 205, 0], "rotation": ego_rot}},
             "sample_annotation": {
@@ -168,6 +170,96 @@ def test_barrier_size_match_uses_width_as_length():
     assert bp["id"] == "static.prop.long"
 
 
+# ---------- Phase 2: interpolation, anchor, ego track ----------
+
+def test_slerp_takes_short_path_across_sign_flip():
+    q0 = yaw_quat(170)
+    q1 = -np.array(yaw_quat(-170))           # same as yaw -170 deg but in the other hemisphere
+    mid = cv.slerp(q0, q1, 0.5)
+    # short way from 170 to -170 crosses 180, not 0
+    assert abs(abs(math.degrees(2 * math.atan2(mid[3], mid[0]))) - 180) < 1e-6
+
+
+def test_pose_at_interpolates_and_holds():
+    track = [(0.0, [0, 0, 0], yaw_quat(0)), (1.0, [10, 0, 0], yaw_quat(90))]
+    c, q = cv.pose_at(track, 0.5)
+    assert np.allclose(c, [5, 0, 0])
+    assert np.allclose(cv.quat_to_matrix(q), cv.quat_to_matrix(yaw_quat(45)))
+    c, _ = cv.pose_at(track, 0.5, interpolate=False)       # baseline holds the last keyframe
+    assert np.allclose(c, [0, 0, 0])
+    c, _ = cv.pose_at(track, 1.0)                          # exactly on a keyframe
+    assert np.allclose(c, [10, 0, 0])
+    assert cv.pose_at(track, -0.1) is None and cv.pose_at(track, 1.1) is None
+
+
+def test_anchor_round_trip():
+    rng = np.random.default_rng(2)
+    for _ in range(200):
+        origin, euler = rng.uniform(-50, 50, 3), tuple(rng.uniform([-30, -179, -30], [30, 179, 30]))
+        anchor, ayaw = rng.uniform(-200, 200, 3), rng.uniform(-180, 180)
+        wl, we = cv.local_to_world(origin, euler, anchor, ayaw)
+        lo, le = cv.world_to_local(wl, we, anchor, ayaw)
+        assert np.allclose(lo, origin)
+        assert np.allclose(cv.carla_rotation_matrix(*le), cv.carla_rotation_matrix(*euler))
+
+
+def test_anchor_yaw_turns_local_forward():
+    wl, (_, yaw, _) = cv.local_to_world([10, 0, 0], (0, 0, 0), [100, 50, 0], 90)
+    assert np.allclose(wl, [100, 60, 0]) and yaw == pytest.approx(90)  # CARLA yaw 90 = +y
+
+
+def test_level_keeps_yaw_drops_pitch_roll():
+    # yaw 30, then pitch, then roll (body axes): the forward axis still heads 30 deg on the ground
+    tilt = cv.matrix_to_quat(cv.quat_to_matrix(yaw_quat(30)) @ cv.quat_to_matrix([math.cos(0.005), 0.0, 0.005, 0.0])
+                             @ cv.quat_to_matrix([math.cos(0.01), 0.01, 0.0, 0.0]))
+    assert np.allclose(cv.quat_to_matrix(cv.level(tilt)), cv.quat_to_matrix(yaw_quat(30)))
+    # a box on level ground 20 m ahead keeps its height in the level ego0 frame
+    c, _ = cv.global_to_ego0([20 * math.cos(math.radians(30)), 20 * math.sin(math.radians(30)), 0.8], ID,
+                             [0, 0, 0], cv.level(tilt))
+    assert c[2] == pytest.approx(0.8) and c[0] == pytest.approx(20)
+
+
+def test_ego_track_starts_at_origin_and_moves_forward():
+    track = cv.ego_track(StubNusc(), "sc")
+    assert [round(t, 2) for t, *_ in track] == [0.0, 0.5]   # sd3 is after the last sample
+    assert np.allclose(track[0][1], 0) and np.allclose(track[1][1], [5, 0, 0])
+
+
 def test_missing_group_is_dropped():
     assert cv.pick_blueprint("vehicle.truck", [2.5, 8, 3], CATALOG, True) is None
     assert cv.pick_blueprint("vehicle.trailer", [2.5, 8, 3], CATALOG, True) is None
+
+
+def test_bev_iou():
+    a = ([0.0, 0.0, 0.0], ID, [2.0, 4.0, 1.5])
+    assert cv.bev_iou(a, a) == pytest.approx(1.0)
+    assert cv.bev_iou(a, ([2.0, 0.0, 0.0], ID, [2.0, 4.0, 1.5])) == pytest.approx(1 / 3)  # half length shift
+    assert cv.bev_iou(a, ([0.0, 0.0, 0.0], yaw_quat(90), [2.0, 4.0, 1.5])) == pytest.approx(4 / 12)
+    assert cv.bev_iou(a, ([10.0, 0.0, 0.0], ID, [2.0, 4.0, 1.5])) == 0.0
+
+
+def test_overlaps_needs_bev_and_height():
+    box = lambda x, z: ([x, 0.0, z], ID, [2.0, 4.0, 1.5])
+    o = cv.overlaps({"a": box(0, 0), "b": box(3, 0), "c": box(0, 3), "d": box(20, 0)})
+    assert set(o) == {("a", "b")} and o[("a", "b")] == pytest.approx(0.25)  # c is above a, d far away
+
+
+def test_blueprint_size_barrier_swaps_length():
+    bp = {"extent": [1.0, 0.25, 0.5]}
+    assert cv.blueprint_size(bp) == [0.5, 2.0, 1.0]
+    assert cv.blueprint_size(bp, 90.0) == [2.0, 0.5, 1.0]
+
+
+def test_lane_grid_and_anchor_score():
+    # one straight lane along world x, 0..50 m, 4 m wide
+    xs = np.arange(0.5, 50, 1.0)
+    origin, grid = cv.lane_grid([[x, 0.0] for x in xs], [0.0] * len(xs), [4.0] * len(xs), 1.0)
+    assert cv.on_grid(origin, grid, [[10.0, 0.0], [10.0, 1.8], [10.0, 3.0], [-5.0, 0.0], [60.0, 0.0]]).tolist() == \
+        [True, True, False, False, False]
+    path = np.array([[x, 0.0] for x in range(0, 30, 3)])  # 27 m straight ahead
+    w = np.full(len(path), 1 / len(path))
+    assert cv.anchor_score(origin, grid, path, w, [5.0, 0.0], 0.0) == pytest.approx(1.0)
+    assert cv.anchor_score(origin, grid, path, w, [5.0, 0.0], 90.0) == pytest.approx(0.1)  # only the start
+    # a lane along world y is matched by anchor yaw 90 (CARLA yaw turns x toward y)
+    o2, g2 = cv.lane_grid([[0.0, y] for y in xs], [90.0] * len(xs), [4.0] * len(xs), 1.0)
+    assert cv.anchor_score(o2, g2, path, w, [0.0, 5.0], 90.0) == pytest.approx(1.0)

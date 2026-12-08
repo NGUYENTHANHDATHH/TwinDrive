@@ -142,7 +142,7 @@ Baseline và pilot chạy cùng code, chỉ khác cờ. Phase cuối so sánh ha
 | `match_size` | 1 | blueprint mặc định theo nhóm | blueprint có kích thước gần nhất |
 | `asset_mode` | 1, 4 | `drop`: bỏ vật không có blueprint | `proxy`: bậc 1–3 ở mục 5 |
 | `interpolate` | 2 | chỉ đặt tại keyframe | lerp + SLERP giữa keyframe |
-| `refine_traj` | 2 | nội suy giữa keyframe 2 Hz | tinh chỉnh bằng LiDAR sweep 20 Hz + vận tốc radar |
+| `refine_traj` | 2 | nội suy giữa keyframe 2 Hz | tinh chỉnh bằng LiDAR sweep 20 Hz + vận tốc radar (đã thử ở `refine.py`: kém hơn lerp, không dùng) |
 | `ground_snap` | 2 | giữ `z` phẳng theo `ego_pose` | ghim `z` theo mặt đường CARLA |
 | `map_mode` | 4 | `town`: mức A | `osm`: mức B |
 | `occlusion_filter` | 5 | chỉ lọc theo khung ảnh | lọc visibility bằng lưới điểm + depth / instance mask |
@@ -171,7 +171,9 @@ src/
 └─ docs/label_spec.md # annotator
 ```
 
-### Phase 0: Setup
+### Phase 0: Setup ✅
+
+Xong trên Runpod (RTX 3090, xem [SET_UP.md](SET_UP.md)). `python smoke_test.py --out out/smoke`: 13/13 check pass (server ~138 tick/s, LiDAR ~14k điểm/frame, radar ~110 điểm, semantic 15 lớp). `blueprints.json` đã sinh. Trên server không màn hình, CARLA phải chạy bằng user khác root với `-RenderOffScreen` và `VK_ICD_FILENAMES` trỏ sang ICD EGL của NVIDIA.
 
 - **Input:** máy có GPU rời (kiểm tra `nvidia-smi`), CARLA 0.9.16, nuScenes v1.0-mini (có cả LiDAR và radar), tài khoản nuscenes.org.
 - **Logic:**
@@ -190,6 +192,8 @@ Xong, xem [PHASE_1.md](PHASE_1.md). Hệ ego0 → CARLA (lật `y`, đổi chi�
 
 ### Phase 2: Replay + tinh chỉnh quỹ đạo bằng LiDAR / radar
 
+**Trạng thái (MVP):** `replay.py` chạy được trên scene-0061 (19 s, 223 vật thể, video H.264). Đã có: chọn anchor theo spawn point giữ quỹ đạo ego trên làn nhiều nhất, synchronous 0.05 s, lerp + SLERP (`--no-interpolate` cho baseline), actor pool, sai số `from_carla` tại keyframe (= 0), khoảng hở đáy box – mặt đất, % xe ra khỏi làn. **Phát hiện:** (1) hệ `ego0` phải bỏ pitch/roll của ego đầu tiên (`level()`), nếu không cả cảnh nghiêng theo (scene-0061: 0.6°); (2) nuScenes giữ `z` ego = 0 nhưng box có cao độ thật của đường dốc, nên ~50% vật lơ lửng > 0.3 m trên map CARLA phẳng → `ground_snap` (mặc định, `--no-ground-snap` cho baseline): bắn tia từ đáy box + 2 m xuống mặt đất CARLA tại mỗi keyframe, dịch `z`, nội suy giữa keyframe. scene-0061: vật lơ lửng/lún > 0.3 m từ 41–89% xuống 0%, |dz| trung vị 0.23–0.43 m; 21 vật (chủ yếu người đi bộ) bị dịch > 0.8 m, sâu nhất −1.86 m: trong cảnh thật họ có thể đứng trên cầu/bậc thang mà CARLA không có, nên bị kéo xuống mặt đường. (3) `refine_traj` đã thử (`refine.py`) và **không dùng**: căn tâm điểm LiDAR trừ bias góc nhìn, lặp kiểu ICP, fit một parabol (gia tốc đều) mỗi khoảng, bỏ khoảng vật đứng yên. Kiểm tra bằng cách giấu mỗi keyframe thứ hai (khoảng 1 s) trên 10 scene mini: lerp đã sai trung bình chỉ 4–12 cm với vật đang chạy (người 0.038 m, xe 0.121 m), còn refine làm tăng lên (0.059 / 0.138 m, 15% box tệ hơn, 2–13% tốt hơn); radar cũng không thấy vận tốc tốt hơn. Nhiễu tâm điểm LiDAR (tập điểm nhìn thấy đổi theo từng sweep) lớn hơn sai số lerp; với khoảng thật 0.5 s sai số lerp còn nhỏ hơn (tỉ lệ ~T²). Giữ lerp + SLERP. (4) **BEV IoU** (box actor = kích thước blueprint, so với nhãn) và **penetration** (cặp box replay chồng nhau cả BEV lẫn chiều cao, trừ các cặp vốn chồng trong nhãn như người + xe đạp) tại mọi keyframe. scene-0061 pilot: IoU trung vị xe 0.94, moto 0.96, xe đạp 0.92, bus 0.83, truck 0.83, cone 0.79, ego 0.91; **người đi bộ 0.22 và barrier 0.33**: vì walker CARLA chỉ 0.38–0.5 m vuông còn box nuScenes 0.67×0.74 m (tính cả biên độ tay), và chỉ có 1 barrier 1.21×0.38 m so với nhãn 2.07×0.64 m. Sai số vị trí tại keyframe = 0, nên IoU < 1 hoàn toàn do kích thước asset (cần `asset_mode=proxy`). Penetration mới: pilot 0, baseline (`--no-match-size`) 39 box / 5 cặp (cone + cone, xe đạp + xe đạp). (5) **Anchor theo quỹ đạo vật thể** (`--anchor-mode objects`, mặc định; `ego` = baseline spawn point): raster làn Driving của map thành lưới 0.5 m, thử mọi waypoint cách 1 m theo hướng làn, điểm = ½ tỉ lệ quỹ đạo ego trên làn + ½ tỉ lệ keyframe xe trên làn; điểm cuối đo lại bằng `get_waypoint`. 10 scene mini trên Town10HD: keyframe xe trên làn trung bình 35% → 59%, quỹ đạo ego 84% → 92% (2 scene ego giảm vì đổi cho xe: 0655 100 → 92%, 0796 82 → 75%). scene-0061: car off-road 47 → 21%, xe đạp 100 → 9%, moto 59 → 0%, truck/bus vẫn 77/100% (xe đỗ hoặc làn thật không có trong Town10). Phần còn lại cần map giống đường thật (`map_mode=osm`, Phase 4). **Chưa làm:** nghiêng xe theo dốc đường, thử map khác ngoài Town10 (đổi map ảnh hưởng server dùng chung).
+
 - **Input:** output Phase 1, chuỗi `ego_pose`, LiDAR sweep 20 Hz và radar 13 Hz của scene, anchor (mức A).
 - **Logic:**
   1. **Chọn anchor:** chiếu quỹ đạo ego (đệm ±15 m) lên map bằng `carla_map.get_waypoint(...)`, chọn anchor ít đâm nhà / rơi khỏi map nhất (ưu tiên `Town10HD`, `Town03`, `Town05`).
@@ -199,10 +203,12 @@ Xong, xem [PHASE_1.md](PHASE_1.md). Hệ ego0 → CARLA (lật `y`, đổi chi�
   5. **Spawn:** `spawn_actor` ở vị trí tạm (`z + 50`), rồi ngay `set_simulate_physics(False)` và `set_transform(target)`, để tránh `try_spawn_actor` trả `None` khi xe đỗ sát nhau. Giữ actor pool suốt vòng đời instance, mỗi tick chỉ `set_transform`. Áp `ground_snap` nếu bật.
   6. Tại tick trùng keyframe: đọc lại transform, `from_carla` về frame nuScenes, so với GT.
 - **Output:** video 20 s, `replay_errors.csv`, metric nhóm A (center, yaw, BEV IoU, vận tốc, ground contact, penetration, off-road).
-- **Pass khi:** xe chạy mượt đúng quỹ đạo, sai số nhỏ; `refine_traj` không làm sai số tại keyframe tăng lên.
+- **Pass khi:** xe chạy mượt đúng quỹ đạo, sai số nhỏ; `refine_traj` không làm sai số tại keyframe tăng lên (và không làm sai số tại keyframe bị giấu tăng lên; đây là điều kiện nó trượt).
 - **Lưu ý:** sai số tại keyframe chỉ chứng minh converter không có bug, chưa chứng minh cảnh giống thật; nhóm B và E mới trả lời câu đó.
 
 ### Phase 3: Rig cảm biến (camera + LiDAR + radar)
+
+**Trạng thái:** `rig.py` + `replay.py --rig nuscenes` (hoặc `--rig rig.json` của khách) chạy được trên scene-0061 (194 s, 39 keyframe, 319 MB). Sensor bay theo hệ ego, không spawn actor ego (thân xe sẽ lọt vào ảnh và LiDAR). Mỗi keyframe lưu 6 camera (RGB, instance, depth cm), LiDAR và 5 radar trong hệ ego nuScenes, `actors.json` (actor id ↔ `instance_token`). Timeline tick = đúng các sweep LiDAR thật (20 Hz, chứa keyframe), để bước thời gian sim khớp thật. **Kiểm chứng:** test 6 camera (chiếu CARLA = chiếu nuScenes khi principal point ở giữa, lệch < 1e-6 px; `get_matrix()` lệch < 6e-8); test cột mốc PASS (xe 10 m trên trục quang: tâm mask lệch ≤ 5 px). **Metric nhóm B (scene-0061):** 2D IoU mask so với box actor chiếu bằng intrinsic CARLA 0.74 (mask ≥ 2000 px: 0.83) → pose và calibration đúng; so với box GT 0.13 (0.37), đặt principal point về giữa 0.30 (0.43): phần còn lại do `ground_snap` dịch z, hình xe khác box, che khuất. LiDAR point ratio trung vị 1.0 (|log| 0.61; bus 0.25 vì chỉ có 1 mẫu bus ngắn hơn); phải dùng 1.39 M điểm/s (dual return như nuScenes), 700k chỉ được ~0.5. Radar hit ratio 0.67. Vận tốc radar: vật đứng yên lệch 0.11 m/s, vật chạy **2.5 m/s** vì CARLA báo vận tốc 0 cho actor dịch bằng transform → file radar có thêm cột `v_track` (vận tốc hướng tâm từ quỹ đạo, lệch 0.16 m/s). **Lưu ý:** actor mới spawn chỉ render bánh xe ở 2 frame đầu → tick khởi động 3 lần; sensor phải đứng ở pose đầu trước tick đầu (radar tự tính vận tốc từ vị trí tick trước). **Chưa làm:** FID/KID (39 ảnh mỗi camera quá ít, để Phase 6), Chamfer (cần map mức B), radar 2 chế độ gần/xa, ngưỡng pass cho point ratio và 2D IoU (đo thêm 2–3 scene).
 
 - **Input:** `calibrated_sensor` của 6 camera, LiDAR, 5 radar; actor ego; output Phase 2.
 - **Logic:**

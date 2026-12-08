@@ -8,6 +8,7 @@ Frames:
 convert_scene() keeps boxes in ego0 (nuScenes convention) so Phase 2 can lerp/SLERP there,
 then calls to_carla() per tick. from_carla() is the inverse, used for the Phase 2 error check.
 """
+import bisect
 import json
 import logging
 import math
@@ -110,6 +111,15 @@ def global_to_ego0(center, quat, ego_t, ego_q):
     return p, matrix_to_quat(R0.T @ quat_to_matrix(quat))
 
 
+def level(quat):
+    """Keep only the yaw of a [w, x, y, z] quaternion. nuScenes global is level (ego z is always 0),
+    but the first ego pose has some pitch/roll (scene-0061: 0.6 / -1.2 deg); using it as is would tilt
+    the whole replayed scene against CARLA's level ground (0.6 deg = 0.23 m height error after 21 m)."""
+    R = quat_to_matrix(quat)
+    h = math.atan2(R[1, 0], R[0, 0]) / 2
+    return np.array([math.cos(h), 0.0, 0.0, math.sin(h)])
+
+
 def ego0_to_global(center, quat, ego_t, ego_q):
     R0 = quat_to_matrix(ego_q)
     p = R0 @ np.asarray(center, float) + np.asarray(ego_t, float)
@@ -134,6 +144,147 @@ def from_carla(location, rotation, bbox_location=(0.0, 0.0, 0.0), yaw_offset=0.0
     R = carla_rotation_matrix(*rotation)
     c = np.asarray(location, float) + R @ np.asarray(bbox_location, float)
     return S @ c, matrix_to_quat(S @ R @ S @ _rot_z(yaw_offset).T)
+
+
+# ---------- Phase 2: interpolation and anchor ----------
+
+def slerp(q0, q1, a):
+    """Shortest-path SLERP between [w, x, y, z] quaternions, a in [0, 1]."""
+    q0, q1 = np.asarray(q0, float), np.asarray(q1, float)
+    d = float(q0 @ q1)
+    if d < 0:  # q and -q are the same rotation; without this flip SLERP takes the long way round
+        q1, d = -q1, -d
+    if d > 0.9995:
+        q = q0 + a * (q1 - q0)
+    else:
+        th = math.acos(d)
+        q = (math.sin((1 - a) * th) * q0 + math.sin(a * th) * q1) / math.sin(th)
+    return q / np.linalg.norm(q)
+
+
+def pose_at(track, t, interpolate=True):
+    """track: [(t, center, quat, ...)] sorted by t (ego0, nuScenes convention).
+    Returns (center, quat) at time t, or None outside the track (the object is not in the scene).
+    interpolate=False (baseline) holds the last keyframe; True lerps the center and SLERPs the quat."""
+    times = [f[0] for f in track]
+    if t < times[0] - 1e-6 or t > times[-1] + 1e-6:
+        return None
+    i = max(0, min(bisect.bisect_right(times, t + 1e-9) - 1, len(track) - 1))
+    _, c0, q0 = track[i][:3]
+    if not interpolate or i == len(track) - 1:
+        return np.asarray(c0, float), np.asarray(q0, float)
+    t0, t1, (_, c1, q1) = track[i][0], track[i + 1][0], track[i + 1][:3]
+    a = (t - t0) / (t1 - t0)
+    return (1 - a) * np.asarray(c0, float) + a * np.asarray(c1, float), slerp(q0, q1, a)
+
+
+def local_to_world(origin, euler, anchor_loc, anchor_yaw):
+    """CARLA transform relative to the anchor (ego0 placed at anchor_loc, facing anchor_yaw) -> world."""
+    Ra = carla_rotation_matrix(0.0, anchor_yaw, 0.0)
+    return np.asarray(anchor_loc, float) + Ra @ np.asarray(origin, float), carla_euler(Ra @ carla_rotation_matrix(*euler))
+
+
+def world_to_local(location, euler, anchor_loc, anchor_yaw):
+    """Inverse of local_to_world."""
+    Ra = carla_rotation_matrix(0.0, anchor_yaw, 0.0)
+    return Ra.T @ (np.asarray(location, float) - np.asarray(anchor_loc, float)), carla_euler(Ra.T @ carla_rotation_matrix(*euler))
+
+
+# ---------- Phase 2: box metrics (boxes = (center, quat, [w, l, h]), nuScenes convention) ----------
+
+def blueprint_size(bp, yaw_off=0.0):
+    """Catalog entry -> the actor's box as nuScenes [w, l, h] (barriers: actor x lies along box y)."""
+    l, w, h = (2 * float(e) for e in bp["extent"])
+    return [l, w, h] if yaw_off else [w, l, h]
+
+
+def bev_corners(center, quat, size):
+    R = quat_to_matrix(quat)[:2, :2]
+    w, l = size[0], size[1]
+    return np.asarray(center, float)[:2] + (np.array([[l, w], [l, -w], [-l, -w], [-l, w]]) / 2) @ R.T
+
+
+def bev_intersection(a, b):
+    import cv2  # only needed for the Phase 2 metrics
+    area, _ = cv2.intersectConvexConvex(bev_corners(*a).astype(np.float32), bev_corners(*b).astype(np.float32))
+    return max(float(area), 0.0)
+
+
+def bev_iou(a, b):
+    """Bird's-eye-view IoU of two boxes (yaw from the full rotation, height ignored)."""
+    inter = bev_intersection(a, b)
+    return inter / (a[2][0] * a[2][1] + b[2][0] * b[2][1] - inter)
+
+
+def overlaps(boxes, min_area=0.01):
+    """Penetration: {(key_a, key_b): BEV overlap area / smaller footprint} for every pair of boxes
+    that overlap in BEV by more than min_area m^2 and also overlap in height. boxes: {key: box}."""
+    keys, out = list(boxes), {}
+    for i, ka in enumerate(keys):
+        ca, _, sa = boxes[ka]
+        for kb in keys[i + 1:]:
+            cb, _, sb = boxes[kb]
+            if np.linalg.norm(np.subtract(ca[:2], cb[:2])) > (math.hypot(*sa[:2]) + math.hypot(*sb[:2])) / 2:
+                continue
+            if abs(ca[2] - cb[2]) >= (sa[2] + sb[2]) / 2:
+                continue
+            area = bev_intersection(boxes[ka], boxes[kb])
+            if area > min_area:
+                out[(ka, kb)] = area / min(sa[0] * sa[1], sb[0] * sb[1])
+    return out
+
+
+# ---------- Phase 2: anchor search on a rasterized lane map ----------
+
+GRID_CELL = 0.5  # m
+
+
+def lane_grid(centers, yaws, widths, length, cell=GRID_CELL):
+    """Rasterize lane pieces (center xy, yaw deg, width m, `length` m long) into a boolean grid.
+    Returns (origin xy, grid[ix, iy]); a cell is True when any sample of a lane piece falls in it."""
+    pts = []
+    for c, yaw, w in zip(centers, yaws, widths):
+        f = np.array([math.cos(math.radians(yaw)), math.sin(math.radians(yaw))])
+        a, b = np.meshgrid(np.arange(-length / 2, length / 2 + 1e-6, cell / 2), np.arange(-w / 2, w / 2 + 1e-6, cell / 2))
+        pts.append(np.asarray(c, float) + a.reshape(-1, 1) * f + b.reshape(-1, 1) * np.array([-f[1], f[0]]))
+    pts = np.vstack(pts)
+    origin = pts.min(0)
+    idx = np.floor((pts - origin) / cell).astype(int)
+    grid = np.zeros(idx.max(0) + 1, bool)
+    grid[idx[:, 0], idx[:, 1]] = True
+    return origin, grid
+
+
+def on_grid(origin, grid, pts, cell=GRID_CELL):
+    idx = np.floor((np.asarray(pts, float) - origin) / cell).astype(int)
+    ok = (idx >= 0).all(1) & (idx < grid.shape).all(1)
+    out = np.zeros(len(idx), bool)
+    out[ok] = grid[idx[ok, 0], idx[ok, 1]]
+    return out
+
+
+def anchor_score(origin, grid, local_xy, weights, anchor_xy, anchor_yaw):
+    """Weighted share of points (CARLA axes, relative to ego0) that land on the grid for this anchor."""
+    R = carla_rotation_matrix(0.0, anchor_yaw, 0.0)[:2, :2]
+    return float(np.asarray(weights) @ on_grid(origin, grid, np.asarray(anchor_xy, float) + np.asarray(local_xy) @ R.T))
+
+
+def ego_track(nusc, scene_token):
+    """Ego pose (rear-axle origin) in ego0 at every LIDAR_TOP sample_data (20 Hz) of the scene:
+    [(t, center, quat)], t in seconds from the first sample, same frame as convert_scene()."""
+    scene = nusc.get("scene", scene_token)
+    first = nusc.get("sample", scene["first_sample_token"])
+    t0, t_end = first["timestamp"], nusc.get("sample", scene["last_sample_token"])["timestamp"]
+    sd = nusc.get("sample_data", first["data"]["LIDAR_TOP"])
+    ego0 = nusc.get("ego_pose", sd["ego_pose_token"])
+    ego0_t, ego0_q = ego0["translation"], level(ego0["rotation"])  # same level ego0 as convert_scene()
+    out = []
+    while sd and sd["timestamp"] <= t_end:
+        e = nusc.get("ego_pose", sd["ego_pose_token"])
+        c, q = global_to_ego0(e["translation"], e["rotation"], ego0_t, ego0_q)
+        out.append(((sd["timestamp"] - t0) / 1e6, c, q))
+        sd = nusc.get("sample_data", sd["next"]) if sd["next"] else None
+    return out
 
 
 # ---------- blueprint choice ----------
@@ -167,6 +318,7 @@ def convert_scene(nusc, scene_token, catalog, match_size=True):
     scene = nusc.get("scene", scene_token)
     sample = nusc.get("sample", scene["first_sample_token"])
     ego0 = nusc.get("ego_pose", nusc.get("sample_data", sample["data"]["LIDAR_TOP"])["ego_pose_token"])
+    ego0_t, ego0_q = ego0["translation"], level(ego0["rotation"])
     t0 = sample["timestamp"]
 
     tracks, dropped, chosen = {}, {}, {}
@@ -184,8 +336,7 @@ def convert_scene(nusc, scene_token, catalog, match_size=True):
                     log.info("drop %s (%s): no blueprint", inst, cat)
                     continue
                 chosen[inst] = bp["id"]
-            center, quat = global_to_ego0(ann["translation"], ann["rotation"],
-                                          ego0["translation"], ego0["rotation"])
+            center, quat = global_to_ego0(ann["translation"], ann["rotation"], ego0_t, ego0_q)
             tracks.setdefault(inst, []).append((t, center, quat, list(ann["size"]), cat, chosen[inst]))
         if not sample["next"]:
             break
