@@ -269,6 +269,24 @@ def anchor_score(origin, grid, local_xy, weights, anchor_xy, anchor_yaw):
     return float(np.asarray(weights) @ on_grid(origin, grid, np.asarray(anchor_xy, float) + np.asarray(local_xy) @ R.T))
 
 
+def anchor_points(ego_xy, vehicle_xy):
+    """Points and weights for anchor scoring: half the weight on the ego path, half on the vehicles."""
+    if not len(vehicle_xy):
+        return ego_xy, np.full(len(ego_xy), 1 / len(ego_xy))
+    return np.vstack([ego_xy, vehicle_xy]), np.r_[np.full(len(ego_xy), 0.5 / len(ego_xy)),
+                                                  np.full(len(vehicle_xy), 0.5 / len(vehicle_xy))]
+
+
+def best_shift(origin, grid, local_xy, weights, prior_xy, prior_yaw, radius=15.0, step=1.0, dyaw=8):
+    """Best anchor near a prior: shifts within `radius` m (grid of `step`), yaw within +-dyaw deg.
+    Ties go to the smallest change. Returns (score, anchor_xy, anchor_yaw)."""
+    offs = np.arange(-radius, radius + 1e-6, step)
+    best = max((anchor_score(origin, grid, local_xy, weights, (prior_xy[0] + dx, prior_xy[1] + dy), prior_yaw + dw),
+                -(dx * dx + dy * dy) - dw * dw, dx, dy, dw)
+               for dx in offs for dy in offs for dw in range(-dyaw, dyaw + 1))
+    return best[0], np.array([prior_xy[0] + best[2], prior_xy[1] + best[3]]), prior_yaw + best[4]
+
+
 def ego_track(nusc, scene_token):
     """Ego pose (rear-axle origin) in ego0 at every LIDAR_TOP sample_data (20 Hz) of the scene:
     [(t, center, quat)], t in seconds from the first sample, same frame as convert_scene()."""

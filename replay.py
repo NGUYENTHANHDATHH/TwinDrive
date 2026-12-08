@@ -19,13 +19,20 @@ sensors/ and scored against nuScenes (rig.py: LiDAR/radar point ratio, radar vel
 Per keyframe box also BEV IoU (replayed actor box, i.e. blueprint size, vs the annotation), and
 penetration: pairs of replayed boxes overlapping in BEV and height, minus pairs that already overlap
 in the annotations (rider + bicycle). refine_traj was tried in refine.py and lost to lerp.
+--map-mode osm (PLAN.md map level B) replaces the server's world with the real roads around the scene from
+OpenStreetMap (Osm2Odr -> generate_opendrive_world, origin = ego0's lat/lon), then nudges the anchor a few
+meters so the ego path and the vehicles sit on lanes; town (default) keeps the server's map.
+Night scenes (--time-of-day auto: 'night' in the scene description) put the sun below the horizon and
+the vehicles' low beams on; the weather is restored at the end.
 """
 import argparse
 import csv
 import json
+import math
 import os
 import shutil
 import subprocess
+import urllib.request
 from collections import defaultdict
 
 import carla
@@ -93,11 +100,58 @@ def object_anchor(world_map, ego_xy, vehicle_xy):
     xy = np.array([[w.transform.location.x, w.transform.location.y] for w in wps])
     yaws = [w.transform.rotation.yaw for w in wps]
     origin, grid = cv.lane_grid(xy, yaws, [w.lane_width for w in wps], 1.0)
-    pts = np.vstack([ego_xy, vehicle_xy]) if len(vehicle_xy) else ego_xy
-    wts = np.r_[np.full(len(ego_xy), 0.5 / len(ego_xy)), np.full(len(vehicle_xy), 0.5 / max(len(vehicle_xy), 1))]         if len(vehicle_xy) else np.full(len(ego_xy), 1 / len(ego_xy))
+    pts, wts = cv.anchor_points(ego_xy, vehicle_xy)
     score, i = max((cv.anchor_score(origin, grid, pts, wts, xy[i], yaws[i]), i) for i in range(len(wps)))
     loc = wps[i].transform.location
     return np.array([loc.x, loc.y, loc.z]), (yaws[i] + 180) % 360 - 180, score
+
+
+def osm_world(client, nusc, scene_token, out_dir, pad=300.0):
+    """map_mode=osm (PLAN.md map level B): OpenStreetMap around the scene -> OpenDRIVE -> a CARLA world whose
+    origin is ego0 (transverse Mercator centred on ego0's lat/lon from the nuScenes reference coordinates).
+    The .osm download is cached in out_dir. Returns (world, ego0 yaw in CARLA degrees)."""
+    from nuscenes.scripts.export_poses import derive_latlon
+    scene = nusc.get("scene", scene_token)
+    _, e0t, e0q = refine._ego0(nusc, scene)
+    ll = derive_latlon(nusc.get("log", scene["log_token"])["location"], [{"timestamp": 0, "translation": list(e0t)}])[0]
+    lat, lon = ll["latitude"], ll["longitude"]
+    path = os.path.join(out_dir, "map.osm")
+    if not os.path.exists(path):
+        dlat, dlon = pad / 111320.0, pad / (111320.0 * math.cos(math.radians(lat)))
+        url = f"https://api.openstreetmap.org/api/0.6/map?bbox={lon - dlon},{lat - dlat},{lon + dlon},{lat + dlat}"
+        req = urllib.request.Request(url, headers={"User-Agent": "twindrive-osm/0.1"})  # refuses Python's default agent
+        with urllib.request.urlopen(req, timeout=120) as r:
+            data = r.read()
+        with open(path, "wb") as f:
+            f.write(data)
+    s = carla.Osm2OdrSettings()
+    s.proj_string = f"+proj=tmerc +lat_0={lat} +lon_0={lon} +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
+    s.use_offsets = s.center_map = False
+    s.generate_traffic_lights = False  # CARLA 1.0's server aborts (unordered_map::at) spawning OSM traffic lights
+    with open(path, encoding="utf-8") as f:
+        xodr = carla.Osm2Odr.convert(f.read(), s)
+    with open(os.path.join(out_dir, "map.xodr"), "w", encoding="utf-8") as f:
+        f.write(xodr)
+    client.set_timeout(600)  # building the road mesh takes minutes
+    world = client.generate_opendrive_world(xodr, carla.OpendriveGenerationParameters(
+        vertex_distance=2.0, max_road_length=50.0, wall_height=0.0, additional_width=0.6,
+        smooth_junctions=True, enable_mesh_visibility=True))
+    client.set_timeout(30)
+    R = cv.quat_to_matrix(e0q)
+    return world, -math.degrees(math.atan2(R[1, 0], R[0, 0]))  # nuScenes yaw (left-handed flip) -> CARLA yaw
+
+
+def osm_anchor(world_map, ego_xy, vehicle_xy, prior_yaw):
+    """map_mode=osm: ego0 is the world origin by construction, but the nuScenes lat/lon and OSM disagree by a
+    few meters, so search shifts and small turns around it, scored like object_anchor.
+    Returns (anchor_location, anchor_yaw, grid score, shift in m)."""
+    wps = [w for w in world_map.generate_waypoints(1.0) if w.lane_type == carla.LaneType.Driving]
+    origin, grid = cv.lane_grid([[w.transform.location.x, w.transform.location.y] for w in wps],
+                                [w.transform.rotation.yaw for w in wps], [w.lane_width for w in wps], 1.0)
+    pts, wts = cv.anchor_points(ego_xy, vehicle_xy)
+    score, xy, yaw = cv.best_shift(origin, grid, pts, wts, (0.0, 0.0), prior_yaw)
+    road = world_map.get_waypoint(carla.Location(float(xy[0]), float(xy[1]), 0.0))
+    return np.array([xy[0], xy[1], road.transform.location.z if road else 0.0]), yaw, score, float(np.hypot(*xy))
 
 
 def ground_z_below(world, x, y, z_from):
@@ -192,6 +246,9 @@ def main():
     ap.add_argument("--anchor-mode", choices=("objects", "ego"), default="objects",
                     help="objects: best lane fit for the ego path and the vehicles; ego (baseline): best spawn point for the ego path")
     ap.add_argument("--anchor", type=int, help="force this spawn point index (implies --anchor-mode ego)")
+    ap.add_argument("--map-mode", choices=("town", "osm"), default="town",
+                    help="town (baseline): the server's current map; osm: build the real roads from OpenStreetMap "
+                         "(replaces the server's world; needs internet the first time per scene)")
     ap.add_argument("--no-interpolate", action="store_true", help="baseline: hold keyframes, no lerp/SLERP")
     ap.add_argument("--no-match-size", action="store_true", help="baseline: default blueprint per group")
     ap.add_argument("--no-ground-snap", action="store_true", help="baseline: keep nuScenes z (flat ego0 plane)")
@@ -199,6 +256,8 @@ def main():
     ap.add_argument("--rig", help="Phase 3: 'nuscenes' (this scene's calibration) or a rig JSON file")
     ap.add_argument("--no-depth", action="store_true", help="with --rig: skip the depth cameras")
     ap.add_argument("--max-seconds", type=float, help="replay only the first N seconds")
+    ap.add_argument("--time-of-day", choices=("auto", "day", "night"), default="auto",
+                    help="auto: night when the nuScenes scene description says 'night'")
     ap.add_argument("--out", default="out/replay")
     a = ap.parse_args()
     interpolate, ground_snap = not a.no_interpolate, not a.no_ground_snap
@@ -207,6 +266,8 @@ def main():
     scene_token = next((s["token"] for s in nusc.scene if s["name"] == a.scene), None)
     if scene_token is None:
         ap.error(f"scene {a.scene!r} not in {a.version}")
+    night = a.time_of_day == "night" or (a.time_of_day == "auto" and
+                                         "night" in nusc.get("scene", scene_token)["description"].lower())
     with open(a.catalog) as f:
         catalog = json.load(f)
     by_id = {b["id"]: b for group in catalog.values() for b in group}
@@ -228,11 +289,17 @@ def main():
     client = carla.Client(a.host, a.port)
     client.set_timeout(30)
     world = client.get_world()
+    if a.map_mode == "osm":
+        world, osm_yaw = osm_world(client, nusc, scene_token, out_dir)
     wmap, lib = world.get_map(), world.get_blueprint_library()
     ego_xy = np.array([(cv.S @ c)[:2] for _, c, _ in ego[::10]])  # every 0.5 s, CARLA axes, relative to ego0
     veh_xy = np.array([(cv.S @ f[1])[:2] for tr in tracks.values() if tr[0][4].startswith("vehicle.") for f in tr]).reshape(-1, 2)
-    anchor_mode, anchor_idx = ("ego" if a.anchor is not None else a.anchor_mode), None
-    if anchor_mode == "ego":
+    anchor_mode, anchor_idx, osm_shift = ("ego" if a.anchor is not None else a.anchor_mode), None, None
+    if a.map_mode == "osm":
+        anchor_mode = "osm"
+        anchor_loc, anchor_yaw, _, osm_shift = osm_anchor(wmap, ego_xy, veh_xy, osm_yaw)
+        print(f"osm anchor: moved {osm_shift:.1f} m and {anchor_yaw - osm_yaw:+.0f} deg from the geolocated ego0")
+    elif anchor_mode == "ego":
         anchor_idx, anchor_loc, anchor_yaw = spawn_anchor(wmap, ego_xy, a.anchor)
     else:
         anchor_loc, anchor_yaw, _ = object_anchor(wmap, ego_xy, veh_xy)
@@ -265,10 +332,14 @@ def main():
     # objects: [(key, actor, blueprint entry, yaw offset, replay track, category, size, park spot)]
     objs, spawn_failed, rows, rows_b, rows_2d = [], [], [], [], []
     video, sens = None, rig.Sensors(world)
-    original = world.get_settings()
+    original, original_weather = world.get_settings(), world.get_weather()
     settings = world.get_settings()
     settings.synchronous_mode, settings.fixed_delta_seconds = True, DT
     world.apply_settings(settings)  # restored in `finally`, so a crash never leaves the shared server synchronous
+    if night:  # CARLA switches the street lights on by itself once the sun is below the horizon
+        weather = world.get_weather()
+        weather.sun_altitude_angle = -30.0
+        world.set_weather(weather)
     try:
         for i, (key, bp, tr, cat, size) in enumerate(items):
             park = carla.Location(float(anchor_loc[0]) + (i % 25) * 20, float(anchor_loc[1]) + (i // 25) * 20, PARK_Z)
@@ -277,6 +348,8 @@ def main():
                 spawn_failed.append({"instance_token": key, "category": cat, "blueprint": bp["id"]})
                 continue
             actor.set_simulate_physics(False)
+            if night and actor.type_id.startswith("vehicle."):
+                actor.set_light_state(carla.VehicleLightState(carla.VehicleLightState.Position | carla.VehicleLightState.LowBeam))
             objs.append((key, actor, bp, cv.yaw_offset(cat) if key != "ego" else 0.0, tr, cat, size, park))
         ego_actor = objs[0][1] if objs and objs[0][0] == "ego" else None
         park = carla.Location(float(anchor_loc[0]), float(anchor_loc[1]), PARK_Z)
@@ -378,6 +451,7 @@ def main():
         sens.stop()
         client.apply_batch_sync([carla.command.DestroyActor(x.id) for x in sens.actors() + [o[1] for o in objs]], False)
         world.apply_settings(original)
+        world.set_weather(original_weather)
         if video:
             video.close()
 
@@ -390,11 +464,12 @@ def main():
     for r in rows:
         by_cat[r["category"]].append(r)
     summary = {
-        "scene": a.scene, "map": wmap.name, "anchor_mode": anchor_mode, "anchor_spawn_point": anchor_idx,
+        "scene": a.scene, "map": wmap.name, "map_mode": a.map_mode, "osm_anchor_shift_m": None if osm_shift is None else round(osm_shift, 1),
+        "anchor_mode": anchor_mode, "anchor_spawn_point": anchor_idx,
         "anchor_location": np.round(anchor_loc, 2).tolist(), "anchor_yaw": round(float(anchor_yaw), 2),
         "ego_on_driving_lane_pct": round(100 * ego_on, 1),
         "vehicles_on_driving_lane_pct": None if veh_on is None else round(100 * veh_on, 1), "interpolate": interpolate, "ground_snap": ground_snap,
-        "match_size": not a.no_match_size, "seconds": round(t_end, 2), "ticks": len(times),
+        "match_size": not a.no_match_size, "night": night, "seconds": round(t_end, 2), "ticks": len(times),
         "instances_replayed": len(objs) - (1 if ego_actor else 0), "dropped": len(dropped),
         "spawn_failed": spawn_failed, "penetration": penetration(kf_boxes, {o[0]: o[5] for o in objs}),
         "per_category": {}}
