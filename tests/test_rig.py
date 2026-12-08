@@ -74,6 +74,12 @@ def test_decode_and_mask_boxes():
     assert rig.decode_depth(d)[0, 0] == pytest.approx(1000 * 255 / (256 ** 3 - 1))
 
 
+def test_dominant_id_skips_background():
+    ids = np.array([[7, 7, 7], [7, 3, 3], [5, 3, 7]])  # 7 = sky, 3 = the actor, 5 = a stray pixel
+    assert rig.dominant_id(ids, {7}) == 3
+    assert rig.dominant_id(np.full((2, 2), 7), {7}) is None
+
+
 def test_bbox2d_and_iou2d():
     assert rig.iou2d((0, 0, 2, 2), (1, 0, 3, 2)) == pytest.approx(1 / 3)
     uv = np.array([[-10.0, 5.0], [50.0, 20.0]])
