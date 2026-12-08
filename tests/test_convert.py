@@ -263,3 +263,16 @@ def test_lane_grid_and_anchor_score():
     # a lane along world y is matched by anchor yaw 90 (CARLA yaw turns x toward y)
     o2, g2 = cv.lane_grid([[0.0, y] for y in xs], [90.0] * len(xs), [4.0] * len(xs), 1.0)
     assert cv.anchor_score(o2, g2, path, w, [0.0, 5.0], 90.0) == pytest.approx(1.0)
+
+
+def test_best_shift_finds_the_lane_near_the_prior():
+    # a 4 m wide lane along x, 6 m off to +y; the path along x from the prior (0, 0) misses it
+    xs = np.arange(-40.0, 41.0)
+    origin, grid = cv.lane_grid([[x, 6.0] for x in xs], [0.0] * len(xs), [4.0] * len(xs), 1.0)
+    path = np.c_[np.arange(0.0, 20.0), np.zeros(20)]
+    pts, w = cv.anchor_points(path, np.zeros((0, 2)))
+    assert cv.anchor_score(origin, grid, pts, w, [0.0, 0.0], 0.0) == 0.0
+    score, xy, yaw = cv.best_shift(origin, grid, pts, w, (0.0, 0.0), 0.0, radius=10.0)
+    assert score == pytest.approx(1.0) and yaw == 0 and xy[0] == 0.0 and 4.0 <= xy[1] <= 7.0  # smallest move wins
+    p2, w2 = cv.anchor_points(path, path[:5])
+    assert len(p2) == 25 and w2[:20].sum() == pytest.approx(0.5) and w2[20:].sum() == pytest.approx(0.5)
