@@ -12,6 +12,7 @@ import bisect
 import json
 import logging
 import math
+import zlib
 
 import numpy as np
 
@@ -307,9 +308,14 @@ def ego_track(nusc, scene_token):
 
 # ---------- blueprint choice ----------
 
-def pick_blueprint(category, size, catalog, match_size):
+SIZE_TOL = 0.1  # m: blueprints this close to the best size fit count as equally good
+
+
+def pick_blueprint(category, size, catalog, match_size, key=None):
     """size is nuScenes [width, length, height]. catalog: {group: [{id, extent, location}]},
-    extent = half sizes (x=length, y=width, z=height). Returns the entry or None."""
+    extent = half sizes (x=length, y=width, z=height). Returns the entry or None.
+    With a key (instance_token), picks among the blueprints within SIZE_TOL of the best fit by a hash of the
+    key: many walkers share one size, so the plain best fit made most pedestrians the same model."""
     group = CATEGORY_GROUP.get(category)
     candidates = sorted(catalog.get(group, []), key=lambda b: b["id"]) if group else []
     if not candidates:
@@ -320,7 +326,11 @@ def pick_blueprint(category, size, catalog, match_size):
     if yaw_offset(category):  # actor x lies along box y, so compare the blueprint's x with the box width
         w, l = l, w
     target = np.array([l, w, h])
-    return min(candidates, key=lambda b: np.linalg.norm(2 * np.asarray(b["extent"]) - target))
+    dist = [np.linalg.norm(2 * np.asarray(b["extent"]) - target) for b in candidates]
+    if key is None:
+        return candidates[int(np.argmin(dist))]
+    near = [b for b, d in zip(candidates, dist) if d <= min(dist) + SIZE_TOL]
+    return near[zlib.crc32(key.encode()) % len(near)]
 
 
 # ---------- scene ----------
@@ -348,7 +358,7 @@ def convert_scene(nusc, scene_token, catalog, match_size=True):
             if inst in dropped:
                 continue
             if inst not in chosen:
-                bp = pick_blueprint(cat, ann["size"], catalog, match_size)
+                bp = pick_blueprint(cat, ann["size"], catalog, match_size, key=inst)
                 if bp is None:
                     dropped[inst] = {"instance_token": inst, "category": cat, "reason": "no blueprint"}
                     log.info("drop %s (%s): no blueprint", inst, cat)

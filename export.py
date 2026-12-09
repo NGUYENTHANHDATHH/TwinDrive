@@ -305,7 +305,8 @@ def manifest_md(m):
              "|---|---|---|---|---|---|---|---|"]
     for s, r in m["scenes"].items():
         b = r["per_label_pass"].get(variant_name("nuscenes", "none", "clear"), {})
-        hz = "; ".join(f"{h['template']}: {h['t_hit']} s, {h['first_seen_camera_ttc_s']}" for h in r["hazards"]) or "–"
+        hz = "; ".join(f"{h['template']}: {h['t_hit']} s, {h['first_seen_camera_ttc_s']}" if h["placed"]
+                       else f"{h['template']}: not placed" for h in r["hazards"]) or "–"
         lines.append(f"| {s} | {r['variants']} | {r['label_passes']} | {r['frames_labeled']} | {b.get('before')} → {b.get('after')} "
                      f"| {b.get('ghost_rate')} | {b.get('unlabeled_actor_masks_per_frame')} | {hz} |")
     return "\n".join(lines) + "\n"

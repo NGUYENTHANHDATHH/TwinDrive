@@ -415,8 +415,14 @@ def main():
         world.set_weather(weather)
     labels, label_meta = [], {}
     parked_layer = a.variant and a.map_mode == "town"
+    map_vehicles = []
     if parked_layer:  # Phase 5: Town 10's own parked cars are not in the real scene and would be unlabeled objects
         world.unload_map_layer(carla.MapLayer.ParkedVehicles)
+        # CARLA 1.0 also places vehicles as static meshes outside that layer: hide them too
+        L = carla.CityObjectLabel
+        map_vehicles = [o.id for lab in (L.Car, L.Truck, L.Bus, L.Motorcycle, L.Bicycle)
+                        for o in world.get_environment_objects(lab)]
+        world.enable_environment_objects(map_vehicles, False)
     try:
         for i, (key, bp, tr, cat, size) in enumerate(items):
             park = carla.Location(float(anchor_loc[0]) + (i % 25) * 20, float(anchor_loc[1]) + (i // 25) * 20, PARK_Z)
@@ -457,6 +463,7 @@ def main():
                 sens.collect(frame)
 
         visible, kf_boxes = {}, defaultdict(lambda: ({}, {}))  # t -> (replayed boxes, annotated boxes)
+        Ra = cv.carla_rotation_matrix(0.0, anchor_yaw, 0.0)
         for n, t in enumerate(times):
             batch = []
             for key, actor, bp, off, tr, cat, size, park in objs:
@@ -470,6 +477,12 @@ def main():
                 batch.append(carla.command.ApplyTransform(
                     actor.id, to_transform(*cv.local_to_world(origin, euler, anchor_loc, anchor_yaw))))
                 visible[key] = True
+                if actor.type_id.startswith("walker."):  # teleported walkers stand still: drive the walk animation
+                    nxt = cv.pose_at(tr, t + DT, interpolate)
+                    v = Ra @ (cv.S @ (nxt[0] - pose[0])) / DT if nxt is not None else np.zeros(3)
+                    sp = float(np.hypot(v[0], v[1]))
+                    batch.append(carla.command.ApplyWalkerControl(actor.id, carla.WalkerControl(
+                        carla.Vector3D(*(float(x) for x in (v / sp if sp > 0.05 else np.zeros(3)))), sp if sp > 0.05 else 0.0)))
             ego_pose = cv.pose_at(ego_raw, t)
             batch += sens.move(rig.ego_world_matrix(ego_pose[0], ego_pose[1], anchor_loc, anchor_yaw))
             client.apply_batch_sync(batch, False)
@@ -546,6 +559,7 @@ def main():
         world.set_weather(original_weather)
         if parked_layer:
             world.load_map_layer(carla.MapLayer.ParkedVehicles)
+            world.enable_environment_objects(map_vehicles, True)
         if video:
             video.close()
 

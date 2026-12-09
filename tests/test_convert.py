@@ -230,6 +230,18 @@ def test_missing_group_is_dropped():
     assert cv.pick_blueprint("vehicle.trailer", [2.5, 8, 3], CATALOG, True) is None
 
 
+def test_pick_blueprint_spreads_same_size_walkers_by_token():
+    same = [0.35, 0.27, 0.92]  # three models with one size, as walker 0036-0038
+    catalog = {"pedestrian": [{"id": f"walker.{i}", "extent": same, "location": [0, 0, 0]} for i in range(3)]
+               + [{"id": "walker.big", "extent": [0.6, 0.6, 1.2], "location": [0, 0, 0]}]}
+    size = [0.6, 0.7, 1.8]
+    tokens = [f"{i:032x}" for i in range(60)]
+    picks = [cv.pick_blueprint("human.pedestrian.adult", size, catalog, True, key=t)["id"] for t in tokens]
+    assert set(picks) == {"walker.0", "walker.1", "walker.2"}  # variety, and never the badly sized one
+    assert picks == [cv.pick_blueprint("human.pedestrian.adult", size, catalog, True, key=t)["id"] for t in tokens]
+    assert cv.pick_blueprint("human.pedestrian.adult", size, catalog, True)["id"] == "walker.0"  # no key: best fit
+
+
 def test_bev_iou():
     a = ([0.0, 0.0, 0.0], ID, [2.0, 4.0, 1.5])
     assert cv.bev_iou(a, a) == pytest.approx(1.0)
