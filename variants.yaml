@@ -1,0 +1,32 @@
+# Phase 5 variants (PLAN.md Phase 5), run by: python export.py run --dataroot ... --variants variants.yaml
+# A run is (rig, hazard) x weathers. Its first weather is the label pass (full rig: RGB, instance, depth,
+# LiDAR, radar + labels.json); the other weathers render RGB only and reuse those labels.
+# Variant folder: out/p5/<scene>/<rig>-<hazard>-<weather>/
+catalog: blueprints_carla1.json
+map_mode: town            # town: Town10HD (buildings, usable images); osm: real roads only (PHASE_4.md)
+occlusion_filter: true    # pilot: drop camera labels with visibility < 0.1 (docs/label_spec.md)
+scenes: [scene-0061, scene-0103, scene-0553, scene-0655, scene-0757, scene-0796, scene-0916, scene-1077, scene-1094, scene-1100]
+
+weathers:                 # carla.WeatherParameters fields; day_only: skipped on night scenes
+  clear: {}
+  rain: {cloudiness: 90, precipitation: 80, precipitation_deposits: 60, wetness: 80, wind_intensity: 40, fog_density: 10}
+  fog: {cloudiness: 60, fog_density: 60, fog_distance: 5, fog_falloff: 0.5}
+  night: {time_of_day: night, day_only: true}
+  glare: {sun_altitude_angle: 8, sun_azimuth_angle: ego_front, cloudiness: 0, day_only: true}
+
+rigs:                     # offsets added to the nuScenes rig of the scene (rig.offset_rig)
+  nuscenes: {}
+  yaw10_up30: {yaw: 10, z: 0.3}
+
+hazards:                  # hazards.py; side of the curb follows the city (Singapore drives on the left)
+  none: null
+  static_car: {template: static, object: car}
+  debris: {template: static, object: prop, prop: static.prop.creasedbox01}
+  ped_dart: {template: ped, lateral: 2.8, speed: 1.5}
+
+runs:
+  - {rig: nuscenes, hazard: none, weathers: [clear, rain, fog, night, glare]}
+  - {rig: yaw10_up30, hazard: none, weathers: [clear]}
+  - {rig: nuscenes, hazard: static_car, weathers: [clear, rain]}
+  - {rig: nuscenes, hazard: debris, weathers: [clear]}
+  - {rig: nuscenes, hazard: ped_dart, weathers: [clear, rain]}

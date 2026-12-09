@@ -80,6 +80,23 @@ def load_rig(spec, nusc=None, scene_token=None):
         return json.load(f)
 
 
+def offset_rig(rig, off):
+    """Phase 5 viewpoint variant: add yaw / pitch / fov (deg) to every camera and z (m) to every sensor.
+    The real nuScenes extrinsic no longer holds, so the keys used by the GT 2D IoU are dropped."""
+    out = json.loads(json.dumps(rig))
+    for kind in ("cameras", "lidars", "radars"):
+        for s in out[kind]:
+            s["location"][2] += off.get("z", 0.0)
+            if kind == "cameras":
+                s["rotation"][0] += off.get("pitch", 0.0)
+                s["rotation"][1] += off.get("yaw", 0.0)
+                s["fov"] += off.get("fov", 0.0)
+                s.pop("nuscenes", None)
+                s.pop("intrinsic", None)
+    out["source"] = f"{out.get('source', 'rig')}, offset {json.dumps(off)}"
+    return out
+
+
 # ---------- frames ----------
 
 def transform_matrix(location, rotation):
@@ -406,15 +423,17 @@ class Sensors:
         actor.listen(q.put)
         self.items[name] = (actor, q, mount_M)
 
-    def add_rig(self, rig, park, with_depth=True):
+    def add_rig(self, rig, park, with_depth=True, rgb_only=False):
         for c in rig["cameras"]:
             attrs = {"image_size_x": c["width"], "image_size_y": c["height"], "fov": c["fov"]}
             M = transform_matrix(c["location"], c["rotation"])
             self.add(c["name"], "sensor.camera.rgb", attrs, M, park)
+            if rgb_only:  # Phase 5 weather pass: labels come from the label pass
+                continue
             self.add(c["name"] + "_inst", "sensor.camera.instance_segmentation", attrs, M, park)
             if with_depth:
                 self.add(c["name"] + "_depth", "sensor.camera.depth", attrs, M, park)
-        for kind, bp_id in (("lidars", "sensor.lidar.ray_cast"), ("radars", "sensor.other.radar")):
+        for kind, bp_id in (() if rgb_only else (("lidars", "sensor.lidar.ray_cast"), ("radars", "sensor.other.radar"))):
             for s in rig[kind]:
                 self.add(s["name"], bp_id, s["attributes"], transform_matrix(s["location"], s["rotation"]), park)
 

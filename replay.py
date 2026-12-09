@@ -24,6 +24,9 @@ OpenStreetMap (Osm2Odr -> generate_opendrive_world, origin = ego0's lat/lon), th
 meters so the ego path and the vehicles sit on lanes; town (default) keeps the server's map.
 Night scenes (--time-of-day auto: 'night' in the scene description) put the sun below the horizon and
 the vehicles' low beams on; the weather is restored at the end.
+Phase 5 (export.py runs these): --weather (WeatherParameters fields as JSON), --rig-offset (viewpoint variant),
+--hazard (hazards.py template), --labels (labels.json at every keyframe, export.frame_labels), --rgb-only (a
+weather pass that only renders the RGB cameras), --variant (output in <out>/<scene>/<variant>/).
 """
 import argparse
 import csv
@@ -41,6 +44,8 @@ import numpy as np
 from nuscenes.nuscenes import NuScenes
 
 import convert as cv
+import export
+import hazards
 import refine
 import rig
 
@@ -235,6 +240,28 @@ def bgr(image):
     return np.frombuffer(image.raw_data, np.uint8).reshape(image.height, image.width, 4)[:, :, :3]
 
 
+def measure_blueprint(world, lib, bp_id, spot):
+    """Catalog entry {id, extent, location} of a blueprint outside the catalog (a static prop), read from a
+    temporary actor."""
+    actor = world.spawn_actor(lib.find(bp_id), carla.Transform(spot))
+    bb = actor.bounding_box
+    actor.destroy()
+    return {"id": bp_id, "extent": [bb.extent.x, bb.extent.y, bb.extent.z], "location": [bb.location.x, bb.location.y, bb.location.z]}
+
+
+def hazard_blueprints(world, lib, catalog, cfg, spot):
+    """Blueprint entries per hazard role: {"static"} or {"walker", "occluder"}, each {category, size, blueprint, entry}."""
+    def role(cat, bp):
+        return {"category": cat, "size": cv.blueprint_size(bp), "blueprint": bp["id"], "entry": bp}
+    if cfg["template"] == "static":
+        if cfg.get("object", "car") == "car":
+            return {"static": role("vehicle.car", cv.pick_blueprint("vehicle.car", [1.9, 4.6, 1.6], catalog, True))}
+        return {"static": role("movable_object.debris", measure_blueprint(world, lib, cfg.get("prop", "static.prop.creasedbox01"), spot))}
+    return {"walker": role("human.pedestrian.adult", cv.pick_blueprint("human.pedestrian.adult", [0.7, 0.7, 1.75], catalog, True)),
+            "occluder": role("vehicle.truck", next((b for b in catalog["truck"] if b["id"] == cfg.get("occluder", "vehicle.carlacola.actors")),
+                                                   max(catalog["truck"], key=lambda b: b["extent"][0] * b["extent"][2])))}
+
+
 def main():
     ap = argparse.ArgumentParser(description="Replay a nuScenes scene in CARLA (Phase 2 MVP).")
     ap.add_argument("--dataroot", required=True)
@@ -259,7 +286,16 @@ def main():
     ap.add_argument("--time-of-day", choices=("auto", "day", "night"), default="auto",
                     help="auto: night when the nuScenes scene description says 'night'")
     ap.add_argument("--out", default="out/replay")
+    ap.add_argument("--variant", help="Phase 5: output in <out>/<scene>/<variant>/")
+    ap.add_argument("--weather", help="Phase 5: JSON of carla.WeatherParameters fields; sun_azimuth_angle 'ego_front' = facing ego0")
+    ap.add_argument("--rig-offset", help='Phase 5 viewpoint: JSON {"yaw", "pitch", "fov" (deg), "z" (m)} added to the rig')
+    ap.add_argument("--hazard", help='Phase 5: JSON {"template": "static" | "ped", ...} (hazards.py)')
+    ap.add_argument("--labels", action="store_true", help="with --rig: write labels.json (export.py)")
+    ap.add_argument("--occlusion-filter", action="store_true", help="with --labels: drop camera labels below the visibility threshold")
+    ap.add_argument("--rgb-only", action="store_true", help="with --rig: render only the RGB cameras (weather pass)")
     a = ap.parse_args()
+    if (a.labels or a.rgb_only) and not a.rig:
+        ap.error("--labels / --rgb-only need --rig")
     interpolate, ground_snap = not a.no_interpolate, not a.no_ground_snap
 
     nusc = NuScenes(version=a.version, dataroot=a.dataroot, verbose=False)
@@ -283,7 +319,7 @@ def main():
     times = sorted({round(t, 6) for t, *_ in ego if t <= t_end + 1e-6} | set(keyframes))
     keyset = set(keyframes)
 
-    out_dir = os.path.join(a.out, a.scene)
+    out_dir = os.path.join(a.out, a.scene, *([a.variant] if a.variant else []))
     os.makedirs(out_dir, exist_ok=True)
 
     client = carla.Client(a.host, a.port)
@@ -308,7 +344,35 @@ def main():
           f"{'' if anchor_idx is None else f', spawn point {anchor_idx}'}; on driving lanes: ego path {100 * ego_on:.0f}%, "
           f"vehicle keyframes {'-' if veh_on is None else f'{100 * veh_on:.0f}%'}")
 
-    items = ([] if a.rig else [("ego", ego_bp, ego, "ego", EGO_SIZE)]) + \
+    hazard_meta, hazard_role = None, {}
+    if a.hazard:
+        hz_cfg = json.loads(a.hazard)
+        location = nusc.get("log", nusc.get("scene", scene_token)["log_token"])["location"]
+        side = -1.0 if location.startswith("singapore") else 1.0  # curb side: Singapore drives on the left
+        roles = hazard_blueprints(world, lib, catalog, hz_cfg, carla.Location(float(anchor_loc[0]), float(anchor_loc[1]), PARK_Z + 300))
+        road = carla.LaneType.Driving | carla.LaneType.Parking | carla.LaneType.Shoulder
+
+        def on_road(key, pts):
+            if key == "hazard:walker":  # starts on the curb side, sidewalk allowed
+                return True
+            lt = carla.LaneType.Driving if key == "hazard:static" else road
+            return all(wmap.get_waypoint(carla.Location(*map(float, cv.local_to_world(cv.S @ np.r_[p, 0.0], (0, 0, 0), anchor_loc, anchor_yaw)[0])),
+                                         project_to_road=False, lane_type=lt) is not None for p in pts)
+        sel = hazards.select(hz_cfg["template"], ego_raw, ego, EGO_SIZE, tracks, keyframes, roles, on_road, side, hz_cfg)
+        if sel is None:
+            hazard_meta = {"template": hz_cfg["template"], "placed": False}
+            print("hazard: no valid placement in this scene")
+        else:
+            hz_tracks, hazard_meta = sel
+            hazard_meta["placed"] = True
+            for r in roles.values():
+                by_id[r["blueprint"]] = r["entry"]
+            for key, tr in hz_tracks.items():  # dense on the tick times, so every keyframe has a hazard box
+                tracks[key] = [(t, *cv.pose_at(tr, t), *tr[0][3:]) for t in times if cv.pose_at(tr, t) is not None]
+                hazard_role[key] = key.split(":")[1]
+            print(f"hazard: {hazard_meta}")
+
+    items =([] if a.rig else [("ego", ego_bp, ego, "ego", EGO_SIZE)]) + \
             [(inst, by_id[tr[0][5]], tr, tr[0][4], tr[0][3]) for inst, tr in tracks.items()]
     gt_tracks, snap_dz = {key: tr for key, _, tr, _, _ in items}, {}
     if ground_snap:
@@ -322,6 +386,8 @@ def main():
         print(f"ground_snap: {len(found)}/{n_all} keyframe boxes found ground, median |dz| {np.median(np.abs(found)):.2f} m")
 
     rig_cfg = rig.load_rig(a.rig, nusc, scene_token) if a.rig else None
+    if rig_cfg and a.rig_offset:
+        rig_cfg = rig.offset_rig(rig_cfg, json.loads(a.rig_offset))
     if rig_cfg:
         samples = rig.keyframe_samples(nusc, scene_token)
         counts = rig.annotation_counts(nusc, samples)
@@ -340,6 +406,17 @@ def main():
         weather = world.get_weather()
         weather.sun_altitude_angle = -30.0
         world.set_weather(weather)
+    if a.weather:
+        weather = world.get_weather()
+        for k, v in json.loads(a.weather).items():
+            if v == "ego_front":  # shortcut: assumes the sun azimuth shares CARLA's world yaw; check the glare images
+                v = float(anchor_yaw)
+            setattr(weather, k, v)
+        world.set_weather(weather)
+    labels, label_meta = [], {}
+    parked_layer = a.variant and a.map_mode == "town"
+    if parked_layer:  # Phase 5: Town 10's own parked cars are not in the real scene and would be unlabeled objects
+        world.unload_map_layer(carla.MapLayer.ParkedVehicles)
     try:
         for i, (key, bp, tr, cat, size) in enumerate(items):
             park = carla.Location(float(anchor_loc[0]) + (i % 25) * 20, float(anchor_loc[1]) + (i // 25) * 20, PARK_Z)
@@ -353,7 +430,7 @@ def main():
             objs.append((key, actor, bp, cv.yaw_offset(cat) if key != "ego" else 0.0, tr, cat, size, park))
         ego_actor = objs[0][1] if objs and objs[0][0] == "ego" else None
         park = carla.Location(float(anchor_loc[0]), float(anchor_loc[1]), PARK_Z)
-        if rig_cfg:  # before any sensor exists, so the few ticks per actor only render one small camera
+        if rig_cfg and not a.rgb_only:  # before any sensor exists, so the few ticks per actor only render one small camera
             inst_id = rig.instance_ids(world, [(o[1], carla.Transform(o[7])) for o in objs],
                                        carla.Location(park.x, park.y, PARK_Z + 500))
             print(f"instance ids: {len(inst_id)}/{len(objs)} actors identified")
@@ -363,7 +440,9 @@ def main():
                          rig.transform_matrix(loc, rot), park)
             video = Video(os.path.join(out_dir, "replay.mp4"), CHASE[0] + TOP, CHASE[1], int(round(1 / DT)))
         if rig_cfg:
-            sens.add_rig(rig_cfg, park, with_depth=not a.no_depth)
+            sens.add_rig(rig_cfg, park, with_depth=not a.no_depth, rgb_only=a.rgb_only)
+        if rig_cfg and not a.rgb_only:
+            label_meta = {o[0]: {"category": o[5], "size_gt": o[6], "hazard": hazard_role.get(o[0])} for o in objs}
             actor_key = {inst_id[o[1].id]: o[0] for o in objs if o[1].id in inst_id}
             with open(os.path.join(out_dir, "actors.json"), "w") as f:  # label spec: instance id (G + 256 B) <-> instance_token
                 json.dump({str(inst_id[o[1].id]): {"instance_token": o[0], "category": o[5], "blueprint": o[2]["id"],
@@ -412,7 +491,9 @@ def main():
                     c, q = cv.from_carla(lo, le, bp["location"], off)
                     rep_box, gt_box = (c, q, cv.blueprint_size(bp, off)), (np.asarray(gt[1], float), gt[2], size)
                     kf_boxes[t][0][key], kf_boxes[t][1][key] = rep_box, gt_box
-                    rot_err = np.degrees(np.arccos(np.clip(
+                    if key in hazard_role:  # inserted objects are not part of the group A replay metrics
+                        continue
+                    rot_err =np.degrees(np.arccos(np.clip(
                         (np.trace(cv.quat_to_matrix(q).T @ cv.quat_to_matrix(gt[2])) - 1) / 2, -1, 1)))
                     center = tf.transform(carla.Location(*map(float, bp["location"])))
                     gap = ground_gap(world, center, size[2])
@@ -427,7 +508,12 @@ def main():
                                  "ground_gap_m": None if gap is None else round(gap, 3),
                                  "snap_dz_m": None if dz is None else round(dz, 3),
                                  "off_road": off_road})
-                if rig_cfg:
+                if rig_cfg and a.rgb_only:
+                    d = os.path.join(out_dir, "sensors", f"t{t:07.3f}")
+                    os.makedirs(d, exist_ok=True)
+                    for c in rig_cfg["cameras"]:
+                        cv2.imwrite(os.path.join(d, c["name"] + ".jpg"), bgr(data[c["name"]]), [cv2.IMWRITE_JPEG_QUALITY, 90])
+                elif rig_cfg:
                     vel = {key: refine.track_velocity(gt_tracks[key], t) for key in kf_boxes[t][0]}
                     v_ego = refine.track_velocity(ego_raw, t)
                     real = {"counts": {key: counts[(key, t)] for key in kf_boxes[t][0] if (key, t) in counts},
@@ -438,6 +524,12 @@ def main():
                                                  actor_key, {o[0]: o[5] for o in objs}, real)
                     rows_b += rb
                     rows_2d += r2
+                    if a.labels:
+                        meta = {k: {**m, "ttc_s": round(hazard_meta["t_hit"] - t, 2) if m["hazard"] and m["hazard"] != "occluder" else None}
+                                for k, m in label_meta.items()}
+                        labels.append(export.frame_labels(t, data, rig_cfg, ego_pose, (anchor_loc, anchor_yaw), kf_boxes[t][0],
+                                                          meta, actor_key, a.occlusion_filter,
+                                                          samples[t]["token"] if t in samples else None))
 
             if video:
                 imgs = {name: bgr(data[name]) for name in ("chase", "top")}
@@ -452,6 +544,8 @@ def main():
         client.apply_batch_sync([carla.command.DestroyActor(x.id) for x in sens.actors() + [o[1] for o in objs]], False)
         world.apply_settings(original)
         world.set_weather(original_weather)
+        if parked_layer:
+            world.load_map_layer(carla.MapLayer.ParkedVehicles)
         if video:
             video.close()
 
@@ -472,6 +566,7 @@ def main():
         "match_size": not a.no_match_size, "night": night, "seconds": round(t_end, 2), "ticks": len(times),
         "instances_replayed": len(objs) - (1 if ego_actor else 0), "dropped": len(dropped),
         "spawn_failed": spawn_failed, "penetration": penetration(kf_boxes, {o[0]: o[5] for o in objs}),
+        "variant": a.variant, "weather": a.weather, "rig_offset": a.rig_offset, "hazard": hazard_meta,
         "per_category": {}}
     for cat, rs in sorted(by_cat.items()):
         gaps = np.array([r["ground_gap_m"] for r in rs if r["ground_gap_m"] is not None])
@@ -488,7 +583,7 @@ def main():
             "floating_or_sunk_pct": round(100 * float(np.mean(np.abs(gaps) > 0.3)), 1) if len(gaps) else None,
             "no_ground_pct": round(100 * (1 - len(gaps) / len(rs)), 1),
             "off_road_pct": round(100 * float(np.mean(offr)), 1) if offr else None}
-    if rig_cfg:
+    if rig_cfg and not a.rgb_only:
         for name, rs in (("sensor_errors.csv", rows_b), ("sensor_2d.csv", rows_2d)):
             with open(os.path.join(out_dir, name), "w", newline="") as f:
                 w = csv.DictWriter(f, fieldnames=list(rs[0]) if rs else ["instance_token"])
@@ -496,7 +591,12 @@ def main():
                 w.writerows(rs)
         summary["sensors"] = {"rig": rig_cfg.get("source", a.rig), "keyframes_recorded": len({r["t"] for r in rows_b}),
                               **rig.summarize(rows_b, rows_2d)}
-    with open(os.path.join(out_dir, "summary.json"), "w") as f:
+    if a.labels:
+        with open(os.path.join(out_dir, "labels.json"), "w") as f:
+            json.dump({"scene": a.scene, "variant": a.variant, "rig": rig_cfg.get("source"), "weather": a.weather,
+                       "hazard": a.hazard, "hazard_meta": hazard_meta, "occlusion_filter": a.occlusion_filter,
+                       "map": wmap.name, "dropped": dropped, "spawn_failed": spawn_failed, "frames": labels}, f)
+    with open(os.path.join(out_dir, "summary.json"), "w") as f:  # last: export.py run treats it as "variant done"
         json.dump(summary, f, indent=1)
     print(json.dumps(summary, indent=1))
     print("->", out_dir)
