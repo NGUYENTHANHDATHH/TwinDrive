@@ -4,3 +4,7 @@ data
 out/
 out_phase4
 out_phase5
+# web demo: exported images and per-scene data live on the gh-pages branch (web_export.py)
+!web/data/
+web/data/scenes/
+web/img/

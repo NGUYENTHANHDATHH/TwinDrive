@@ -168,6 +168,8 @@ def replay_cmd(a, cfg, scene, variant, label_from, rig_name, hazard, weather):
     cmd = [sys.executable, "replay.py", "--dataroot", a.dataroot, "--version", a.version, "--scene", scene,
            "--catalog", cfg["catalog"], "--map-mode", cfg.get("map_mode", "town"), "--rig", "nuscenes",
            "--out", a.out, "--variant", variant, "--time-of-day", tod, "--no-video"]
+    if cfg.get("map_mode", "town") == "town":  # the server keeps the last town loaded (replay.py --map)
+        cmd += ["--map", cfg.get("town", "Town10HD_Opt")]
     if w:
         cmd += ["--weather", json.dumps(w)]
     if cfg["rigs"][rig_name]:

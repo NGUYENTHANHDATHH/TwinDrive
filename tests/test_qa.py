@@ -63,7 +63,8 @@ def test_split_then_merge(tmp_path):
             got = qa.read_rows(path)
             assert all((d / r["image"]).exists() for r in got)
             ids[prefix] += [r["id"] for r in got]
-            qa.write_rows(path, [{**r, "id": str(int(r["id"])), "reviewer": name} for r in got], cols)  # as Excel saves
+            qa.write_rows(path, [{**r, "id": str(int(r["id"])), "reviewer": name, "extra": "note"} for r in got],
+                          cols + ["extra"])  # as Excel saves, with a note typed past the last column
     assert sorted(ids["chinh"]) == [r["id"] for r in rows]
     assert sorted(ids["lan2"]) == ["000", "003", "006", "009"]
     try:
