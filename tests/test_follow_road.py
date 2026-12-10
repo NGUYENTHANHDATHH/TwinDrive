@@ -1,8 +1,10 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
-import replay
+pytest.importorskip("carla")  # replay.py imports carla at the top
+import replay  # noqa: E402
 
 
 class SlopeMap:  # road rising 4 % along world x

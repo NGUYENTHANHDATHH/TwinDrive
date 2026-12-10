@@ -79,7 +79,7 @@ Số đo từ `out/p5v2/manifest.md`. Cột "trước → sau" và "ghost" lấy
 | 1100 | 9 | 200 | 956 → 902 | 0.056 | 0.0 | không đặt được | không đặt được | không đặt được |
 
 Tổng: 104 biến thể, 50 lượt nhãn, 2020 frame có nhãn, không lượt nào lỗi. 1077, 1094, 1100 là scene đêm nên không có biến thể `night` và `glare` (9 thay vì 11).
-Hazard đặt được: static_car 5/10, ped_dart 7/10, debris 7/10.
+Hazard đặt được: static_car 4/10, ped_dart 7/10, debris 7/10.
 
 Ba scene 0553, 0757, 1100 không đặt được template nào. Lý do: xe ego gần như đứng yên trong khoảng được thử (t_hit ≥ 4 s), mà `hazards.select` bỏ qua mọi t_hit có tốc độ ego dưới 4 m/s (static) hoặc 3 m/s (ped). Xe đứng yên thì không có hướng va chạm, nên TTC không có nghĩa. Đây là hành vi đúng.
 - **0553** (*wait at intersection*): v max 0.0 m/s.

@@ -313,7 +313,7 @@ def read_rows(path):
 
 def write_rows(path, rows, fields):
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")  # reviewers type into columns past the last
         w.writeheader()
         w.writerows(rows)
 

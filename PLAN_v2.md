@@ -63,6 +63,7 @@ Quy ước: chỗ nào có ghi **chưa có nguồn** là suy luận của nhóm 
     - car gần bằng nhau (0.738 so với 0.705).
     - pedestrian sim **dễ hơn** real (0.707 so với 0.603).
     - Các lớp có asset kém thấp hơn hẳn: barrier 0.571 so với 0.054, bus 0.401 so với 0.158, cone 0.367 so với 0.160.
+    - **Số mẫu đủ lớn:** mỗi lớp có từ 163 GT (bicycle, real) đến 5108 GT (car), trải trên 3–10 scene. Kết quả 10 scene không bị nhiễu do mẫu nhỏ như phép so 3 scene ở mục 2.1. Riêng barrier chỉ có ở 3 scene, cone ở 4 scene.
   - Sim bền hơn real khi mất tia (mục 1.1).
   - CARLA 1.0 mặc định bỏ ngẫu nhiên 45% số điểm (`dropoff_general_rate 0.45`) cộng thêm một lớp bỏ theo cường độ, và không thêm nhiễu khoảng cách (`noise_stddev 0`) ([FLidarDescription](https://carla.org/Doxygen/html/de/d6f/structFLidarDescription.html), [RayCastLidar.cpp](https://carla.org/Doxygen/html/df/dec/RayCastLidar_8cpp_source.html)).
   - Số điểm mỗi sweep khớp với dữ liệu thật là nhờ cơ chế bỏ điểm này, không phải nhờ dual return ([HDL-32E datasheet](https://platformselect.autonomoustuff.com/wp-content/uploads/2019/05/HDL-32E_Datasheet_whitelabel.pdf): 695k điểm/s single return, 1.39 M dual).
@@ -169,6 +170,35 @@ Quy ước: chỗ nào có ghi **chưa có nguồn** là suy luận của nhóm 
     - Chỉ số gộp chọn Town15 chỉ vì "ego giữa làn" của Town10 đo ra thấp (10–40%). Số này đo sai ở nút giao (xem Giới hạn ở trên); ngược lại, tỉ lệ xe trên đường của Town10 cao hơn hẳn (88 so với 69).
     - Xe lún hoặc lơ lửng có lẽ là các xe nằm ngoài đường trên sườn đất: chỗ đó đất cao hơn mặt đường quá 2 m nên tia dò không gặp. Chưa kiểm tra từng xe.
     - Kết luận: trước khi chạy lại batch, phải chọn town theo tỉ lệ xe trên đường, không theo chỉ số gộp.
+  - **Việc A: pass clean có LiDAR và nhãn trên Town12, 2026-12-10.**
+    - **Scene chọn:** 0103, 0796, 1094. Đây là các scene mà tỉ lệ xe trên đường tăng từ 10 điểm trở lên và ego trên làn không giảm. Anchor lấy từ Town12/`current`.
+    - **Đầu ra:** `out/p5town12`. Mốc so sánh `out/p5town10_3` là symlink tới pass clean của 3 scene này trong batch Town10.
+    - `ground_snap`: 2035/2035, 716/716 và 1750/1751 box tìm được mặt đất.
+
+    | 3 scene, 120 frame | mAP real | mAP sim | Gap | Trung bình \|gap\| theo scene |
+    |---|---|---|---|---|
+    | Town10 (batch) | 0.315 | 0.219 | 0.096 | 0.161 |
+    | Town12 | 0.315 | 0.312 | 0.003 | 0.147 |
+
+    | Scene | Gap Town10 | Gap Town12 |
+    |---|---|---|
+    | 0103 | -0.097 | -0.032 |
+    | 0796 | 0.255 | 0.258 |
+    | 1094 | 0.131 | -0.150 |
+
+    - **mAP sim tăng ở các lớp:** bus 0.001 → 0.105 (real 0.479), motorcycle 0.061 → 0.309 (real 0.146), traffic_cone 0.012 → 0.406 (real 0.0). Car giảm từ 0.746 xuống 0.701, gần với real 0.703 hơn.
+    - **Cách đọc:**
+      - Gap gộp gần 0 phần lớn là do các scene bù trừ cho nhau: 1094 vượt quá real, còn 0796 không đổi.
+      - Trung bình |gap| theo scene chỉ giảm nhẹ, từ 0.161 xuống 0.147.
+      - Kết luận an toàn: đặt đúng map giúp xe lớn và cone lên đường, nên mAP sim tăng khoảng 0.09. Nhưng 3 scene × 40 frame quá ít để nói gap đã đóng lại.
+    - **Lưu ý:** mAP real giống hệt nhau ở hai bên vì dùng cùng frame thật. Đây là phép kiểm tra rằng hai bên đo trên cùng tập frame.
+    - **Điểm lạ ở cone (sim 0.41, real 0.0) chỉ là nhiễu do mẫu nhỏ.**
+      - Cone chỉ xuất hiện ở scene 0103.
+      - Số GT cone có ít nhất 1 điểm: real 35, sim Town10 37, sim Town12 23.
+      - Số phát hiện có score ≥ 0.3: real 9, sim Town10 5, sim Town12 7.
+      - Với vài phát hiện như vậy, AP nhảy giữa 0 và 0.4 chỉ vì vài box khớp hay không khớp. Town12 còn ít GT hơn vì có cone không nhận được điểm LiDAR nào.
+      - Nếu bỏ cone khỏi mAP: real 0.367, sim Town10 0.254 (gap 0.114), sim Town12 0.296 (gap 0.071).
+      - **Con số nên đưa vào báo cáo:** đổi map làm gap giảm từ 0.114 xuống 0.071 (không tính cone), chứ không phải từ 0.096 xuống 0.003.
   - **Muốn dùng phải làm thêm:** chạy lại batch với map của từng scene (khoảng 4.5 giờ), rồi detect và evaluate.
 
 ### 2.2 Kích thước asset lệch nhãn thật (walker, barrier, cone, proxy)
@@ -284,9 +314,22 @@ Quy ước: chỗ nào có ghi **chưa có nguồn** là suy luận của nhóm 
 
 ## Thứ tự làm trước 14/12
 
-1. **1.1(a) + 1.2:** chạy nhiễu Robo3D lên LiDAR sim, rồi detect và evaluate lại. Làm offline, không cần CARLA.
-2. **2.3:** thử `enable_postprocess_effects=False`, mất vài phút trên pod.
-3. **2.1:** đặt ngưỡng `vehicles_on_driving_lane_pct` để loại hoặc gắn cờ frame.
-4. **2.2:** lập bảng kích thước blueprint so với nhãn nuScenes.
-5. **2.4** và **1.3:** chỉ làm nếu còn thời gian.
-6. Toàn bộ **Mức 3:** ghi vào phần giới hạn của báo cáo.
+**Đã xong (10/12):** 1.1(a) và 1.2 (Robo3D), 2.3 (motion blur, quyết định giữ), 2.1 (map_check và lọc frame), 2.2 (bảng asset), render thử Town12 và Town15.
+
+**Kế hoạch còn lại (cập nhật 10/12):**
+
+| Ngày | Việc | Người | Cần CARLA | Xong khi |
+|---|---|---|---|---|
+| 10/12 | ~~**A:** pass clean của 0103, 0796, 1094 trên Town12, detect, evaluate~~ **Xong**: không tính cone thì gap giảm từ 0.114 xuống 0.071 (xem 2.1) | Claude | Có | Xong |
+| 10/12 | Chép về máy: `out/p5town12`, `out/p5town10_3`, vài ảnh render thử Town12/15; kiểm tra bản sao `out/p5v2` | Claude | Không | File có ở máy |
+| 10/12 | **Tắt pod** sau khi chép xong | Nhóm | — | Pod ở trạng thái stopped |
+| 10–11/12 | Commit nhánh `phase-5-results` (replay `--map`/`--anchor-pose`/`follow_road`, anchor_search, map_check, asset_sizes, test), mở PR | Claude, khi nhóm đồng ý | Không | PR merged |
+| 11–12/12 | QA: chấm 220 sheet, chạy `qa.py score` | Nhóm | Không | Có tỉ lệ lỗi nhãn |
+| 11–13/12 | Báo cáo: kết quả chính là Robo3D (1.1) và mAP theo lớp (1.2); giải thích gap bằng asset (2.2), map (2.1, cả kết quả A); Mức 3 vào phần giới hạn; 1.3 ghi là giới hạn | Nhóm | Không | Bản nháp đủ mục |
+| 13/12 | Đọc lại, chốt số liệu với file json, nộp trước 14/12 | Nhóm | Không | Nộp |
+
+**Không làm trước 14/12** (ghi vào phần hướng phát triển của báo cáo):
+- 1.3 (10 sweep): mất 3.5 giờ render. Không đổi kết luận so sánh sim với real.
+- 2.4 (cut-in): code mới, phải render lại và QA lại.
+- `r.MotionBlurQuality 0`: đã quyết giữ hậu kỳ.
+- Chạy lại toàn bộ batch trên map của từng scene: kết quả A chỉ áp dụng cho 3 scene. Nếu làm thì phải chọn scene theo tỉ lệ xe trên đường, không theo chỉ số gộp (xem 0757 ở 2.1).
