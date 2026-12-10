@@ -1,0 +1,11 @@
+﻿id,scene,variant,t,image,labels_kept,review2,reviewer,box_off,missing,wrong_class,floating,penetration,implausible,not_visible,weather,hazard,note
+007,scene-0061,nuscenes-none-night,17.549,sheets/007.jpg,91,1,Nam,,,,1,1,1,,,,"CAM_FRONT: xe dap lo lung/xuyen sau xe con; CAM_FRONT_LEFT: nguoi xuyen tu dien trang; CAM_FRONT_RIGHT/CAM_BACK_RIGHT: xe tai va xe con tren via he, xuyen nhau"
+055,scene-0553,nuscenes-none-night,8.399,sheets/055.jpg,40,1,Nam,,,,,,1,,,,"CAM_FRONT_RIGHT: xe tai, xe buyt, xe con va xe dap nam tren via he/bai co"
+099,scene-0757,nuscenes-none-clear,9.848,sheets/099.jpg,11,1,Nam,,,,,,,,,,
+115,scene-0757,nuscenes-static_car-rain,10.849,sheets/115.jpg,12,1,Nam,,,,,,,,,,
+151,scene-0916,nuscenes-none-night,18.9,sheets/151.jpg,34,1,Nam,,,,,1,1,,,,CAM_FRONT: xe con chay tren via he va xuyen vao cay
+155,scene-0916,nuscenes-none-rain,16.9,sheets/155.jpg,41,1,Nam,,,,,,,,,,
+175,scene-1077,nuscenes-ped_dart-rain,12.45,sheets/175.jpg,19,1,Nam,,,,,,,,,,
+195,scene-1094,nuscenes-ped_dart-clear,18.5,sheets/195.jpg,13,1,Nam,,,,,,,,,,
+207,scene-1100,nuscenes-debris-clear,11.001,sheets/207.jpg,22,1,Nam,,,,,,,,,,
+215,scene-1100,nuscenes-static_car-clear,1.5,sheets/215.jpg,24,1,Nam,,,,,1,1,1,,,"CAM_FRONT_RIGHT: xe may va xe con nam tren via he, box adult xuyen vao than xe con va khong thay nguoi"

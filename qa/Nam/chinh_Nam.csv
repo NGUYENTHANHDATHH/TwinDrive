@@ -1,0 +1,56 @@
+﻿id,scene,variant,t,image,labels_kept,review2,reviewer,box_off,missing,wrong_class,floating,penetration,implausible,not_visible,weather,hazard,note
+000,scene-0061,nuscenes-debris-clear,10.05,sheets/000.jpg,120,1,Nam,,,,,1,1,,,,"CAM_FRONT/CAM_FRONT_RIGHT: xe tai lon va xe con chay tren via he, xe con xuyen vao xe tai"
+004,scene-0061,nuscenes-none-fog,15.55,sheets/004.jpg,99,0,Nam,,,,1,1,1,,1,,"CAM_FRONT: xe dap lo lung/xuyen xe con; CAM_BACK_RIGHT: xe tai va xe con tren via he, xuyen nhau, car xuyen hang rao; fog khong thay suong mu"
+008,scene-0061,nuscenes-none-rain,9.551,sheets/008.jpg,118,0,Nam,,,,,,1,,,,CAM_FRONT/CAM_FRONT_RIGHT: xe tai lon va xe con nam tren via he khu thi cong
+012,scene-0061,nuscenes-ped_dart-rain,15.55,sheets/012.jpg,99,0,Nam,,,,1,1,1,,,,"CAM_FRONT: xe dap lo lung/xuyen xe con; CAM_BACK_RIGHT: xe tai va xe con tren via he, xuyen nhau"
+016,scene-0061,nuscenes-static_car-clear,15.55,sheets/016.jpg,99,1,Nam,,,,1,1,1,,,,"CAM_FRONT: xe dap lo lung/xuyen xe con; CAM_BACK_RIGHT: xe tai va xe con tren via he, xuyen nhau"
+020,scene-0061,nuscenes-static_car-rain,18.049,sheets/020.jpg,86,0,Nam,,,,1,1,1,,,,"CAM_FRONT: xe dap lo lung/xuyen sau xe con; CAM_FRONT_LEFT: nguoi xuyen tu dien trang; CAM_BACK_RIGHT: xe tai tren via he, xe con xuyen xe tai"
+024,scene-0103,nuscenes-none-clear,5.5,sheets/024.jpg,43,1,Nam,,,,,,1,,,,CAM_BACK_RIGHT: xe con nam tren bai co canh tuong dai
+028,scene-0103,nuscenes-none-glare,1.0,sheets/028.jpg,30,0,Nam,,,,,,,,,,
+032,scene-0103,nuscenes-none-glare,16.4,sheets/032.jpg,46,0,Nam,,,,,,1,,,,CAM_FRONT_RIGHT: hang xe con nam tren via he; CAM_BACK_LEFT: xe con leo len mep via he
+036,scene-0103,nuscenes-none-night,18.4,sheets/036.jpg,46,0,Nam,,,,,,1,1,,,"CAM_BACK_RIGHT: box bicycle bi che khuat hoan toan sau xe con, xe phia sau nam tren via he"
+040,scene-0103,nuscenes-ped_dart-rain,6.0,sheets/040.jpg,36,0,Nam,,,,,,,,,,
+044,scene-0103,nuscenes-static_car-clear,9.85,sheets/044.jpg,57,0,Nam,,,,,,,,,,
+048,scene-0103,yaw10_up30-none-clear,10.401,sheets/048.jpg,56,0,Nam,,,,,,,,,,
+052,scene-0553,nuscenes-none-glare,16.85,sheets/052.jpg,43,0,Nam,,,,,,1,,,,CAM_FRONT_RIGHT: cac xe con va xe tai nam tren via he
+056,scene-0553,nuscenes-none-night,12.349,sheets/056.jpg,45,0,Nam,,,,,,1,,,,"CAM_FRONT_RIGHT: xe con, xe tai va xe buyt nam tren via he"
+060,scene-0553,nuscenes-ped_dart-clear,16.35,sheets/060.jpg,43,0,Nam,,,,,,1,,,,CAM_FRONT_RIGHT: xe con va xe tai nam tren via he
+064,scene-0553,nuscenes-static_car-clear,9.899,sheets/064.jpg,42,0,Nam,,,,,,1,,,,"CAM_FRONT_RIGHT: xe con, xe tai, xe buyt va xe dap nam tren via he/bai co"
+068,scene-0553,nuscenes-static_car-rain,16.85,sheets/068.jpg,43,1,Nam,,,,,,1,,,,CAM_FRONT_RIGHT: xe con va xe tai nam tren via he
+072,scene-0553,yaw10_up30-none-clear,12.349,sheets/072.jpg,46,0,Nam,,,,,,1,,,,"CAM_FRONT_RIGHT: xe con, xe tai va xe buyt nam tren via he"
+076,scene-0655,nuscenes-none-clear,3.799,sheets/076.jpg,53,0,Nam,,,,,,1,,,,CAM_BACK_RIGHT: hang xe con chay/do tren via he truoc cua hang
+080,scene-0655,nuscenes-none-glare,1.05,sheets/080.jpg,39,0,Nam,,,,,,,,,,
+084,scene-0655,nuscenes-none-night,6.251,sheets/084.jpg,49,0,Nam,,,,,1,,1,,,CAM_FRONT_LEFT: box adult nam xuyen vao cua xe SUV xanh va khong nhin thay nguoi
+088,scene-0655,nuscenes-none-rain,9.798,sheets/088.jpg,50,0,Nam,,,,,1,1,1,,,CAM_FRONT_RIGHT: box truck nam trong tuong/ATM tren via he va khong thay xe; CAM_BACK_RIGHT: xe con tren via he
+092,scene-0655,nuscenes-static_car-rain,6.251,sheets/092.jpg,49,0,Nam,,,,,1,,1,,,CAM_FRONT_LEFT: box adult xuyen vao than xe SUV va khong thay nguoi
+096,scene-0757,nuscenes-debris-clear,17.848,sheets/096.jpg,13,0,Nam,,,,1,,,,,,CAM_FRONT_RIGHT: xe cuu thuong (truck) bi lun banh xuong mat duong
+100,scene-0757,nuscenes-none-fog,4.347,sheets/100.jpg,13,0,Nam,,,,,,,,1,,"fog khong thay suong mu, anh trong nhu troi quang"
+104,scene-0757,nuscenes-none-night,0.5,sheets/104.jpg,10,0,Nam,,,,,,,,,,
+108,scene-0757,nuscenes-ped_dart-clear,4.847,sheets/108.jpg,13,1,Nam,,,,,,,,,,
+112,scene-0757,nuscenes-static_car-clear,13.848,sheets/112.jpg,16,0,Nam,,,,,,,,,,
+116,scene-0757,nuscenes-static_car-rain,19.349,sheets/116.jpg,11,0,Nam,,,,,,,,,,
+120,scene-0796,nuscenes-none-clear,10.1,sheets/120.jpg,17,1,Nam,,,,,,1,,,,CAM_BACK_RIGHT: hai xe con nam tren via he canh thung rac/ATM
+124,scene-0796,nuscenes-none-glare,13.601,sheets/124.jpg,13,1,Nam,,,,,,,,,,
+128,scene-0796,nuscenes-ped_dart-rain,8.101,sheets/128.jpg,19,0,Nam,,,,,1,,1,,,CAM_BACK_RIGHT: box adult xuyen vao nap capo xe SUV va khong nhin thay nguoi
+132,scene-0796,yaw10_up30-none-clear,12.1,sheets/132.jpg,11,0,Nam,,,,,,,,,,
+136,scene-0916,nuscenes-debris-clear,7.901,sheets/136.jpg,52,0,Nam,,,,,,1,,,,CAM_BACK_RIGHT: xe con va xe cuu thuong (truck) nam tren via he
+140,scene-0916,nuscenes-none-fog,4.9,sheets/140.jpg,45,0,Nam,,,,,,1,,1,,CAM_BACK_RIGHT: xe con va xe cuu thuong (truck) tren via he; fog khong thay suong mu
+144,scene-0916,nuscenes-none-glare,3.899,sheets/144.jpg,47,0,Nam,,,,,,1,,,,CAM_BACK_RIGHT: xe cuu thuong (truck) va xe con nam tren via he canh ghe bang
+148,scene-0916,nuscenes-none-glare,19.901,sheets/148.jpg,28,0,Nam,,,,,1,1,,,,CAM_FRONT_RIGHT: xe con chay tren via he va xuyen vao cay/cot den
+152,scene-0916,nuscenes-none-rain,4.9,sheets/152.jpg,45,0,Nam,,,,,,1,,,,CAM_BACK_RIGHT: xe con va xe cuu thuong (truck) nam tren via he
+156,scene-0916,nuscenes-ped_dart-clear,3.399,sheets/156.jpg,46,0,Nam,,,,,1,1,,,,"CAM_BACK_RIGHT: xe cuu thuong (truck) va xe con nam tren via he, xe cuu thuong xuyen vao cay"
+160,scene-0916,nuscenes-static_car-rain,7.4,sheets/160.jpg,50,0,Nam,,,,,,1,,,,CAM_BACK_RIGHT: xe cuu thuong (truck) va xe con nam tren via he
+164,scene-1077,nuscenes-none-clear,1.501,sheets/164.jpg,17,0,Nam,,,,,1,1,,,,CAM_BACK: xe con ben trai leo len via he va xuyen vao thung rac/cot den
+168,scene-1077,nuscenes-none-fog,18.451,sheets/168.jpg,5,0,Nam,,,,,,,,1,,fog khong thay suong mu; CAM_FRONT gan rao chan toi
+172,scene-1077,nuscenes-ped_dart-clear,14.95,sheets/172.jpg,21,0,Nam,,,,,,,,,,
+176,scene-1077,nuscenes-ped_dart-rain,13.501,sheets/176.jpg,20,0,Nam,,,,,1,,,,,CAM_BACK: xe tai HAZARD occluder xuyen/cham vao rao chan vang
+180,scene-1077,nuscenes-static_car-rain,17.0,sheets/180.jpg,22,0,Nam,,,,,,,,,,
+184,scene-1094,nuscenes-none-clear,12.999,sheets/184.jpg,27,1,Nam,,,,,,1,,,,"CAM_FRONT/CAM_BACK: mot so xe con, xe buyt va xe may nam tren phan via he phia trong hang coc"
+188,scene-1094,nuscenes-none-rain,7.0,sheets/188.jpg,62,0,Nam,,,,,,,1,,,CAM_FRONT_RIGHT: box bicycle nam trong/sau nguoi di bo o tien canh va khong thay xe dap
+192,scene-1094,nuscenes-none-rain,18.5,sheets/192.jpg,14,0,Nam,,,,,,,,,,
+196,scene-1094,nuscenes-ped_dart-rain,0.0,sheets/196.jpg,47,1,Nam,,,,,,,1,,,CAM_FRONT: box adult bi che khuat hoan toan sau goc trai xe con
+200,scene-1094,nuscenes-static_car-clear,11.504,sheets/200.jpg,31,0,Nam,,,,,,,,,,
+204,scene-1094,yaw10_up30-none-clear,9.952,sheets/204.jpg,47,0,Nam,,,,,1,1,,,,CAM_FRONT_RIGHT: xe con ben trai nam tren via he va xuyen vao than cay
+208,scene-1100,nuscenes-debris-clear,12.0,sheets/208.jpg,23,0,Nam,,,,,,,,,,
+212,scene-1100,nuscenes-none-fog,18.499,sheets/212.jpg,20,0,Nam,,,,,,,,1,,"fog khong thay suong mu, anh trong nhu clear"
+216,scene-1100,nuscenes-static_car-clear,4.0,sheets/216.jpg,24,1,Nam,,,,,,1,,,,CAM_FRONT_RIGHT: xe may nam tren via he
