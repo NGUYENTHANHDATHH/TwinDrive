@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TwinDrive: bản sao số của cảnh lái xe thật</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="inner">
+    <a class="brand" href="#/tong-quan">TwinDrive <span>bản sao số của cảnh lái xe thật</span></a>
+    <nav class="nav" id="nav">
+      <a href="#/tong-quan" data-page="tong-quan"><span class="num">1</span>Tổng quan</a>
+      <a href="#/kham-pha" data-page="kham-pha"><span class="num">2</span>Khám phá scene</a>
+      <a href="#/danh-gia" data-page="danh-gia"><span class="num">3</span>Đánh giá</a>
+      <a href="#/vi-sao" data-page="vi-sao"><span class="num">4</span>Vì sao sim khác real</a>
+      <a href="#/phuong-phap" data-page="phuong-phap"><span class="num">5</span>Phương pháp</a>
+    </nav>
+  </div>
+</header>
+<main id="app"></main>
+<footer>
+  Dữ liệu gốc: nuScenes v1.0-mini (Motional), chỉ dùng phi thương mại. Mô phỏng: CARLA 1.0. Detector: PointPillars (mmdetection3d).
+  Số liệu trên trang đọc từ các file json do pipeline sinh ra.
+</footer>
+<script>window.TD = { scenes: {}, index: null, summary: null, addScene(d) { this.scenes[d.name] = d; } };</script>
+<script src="data/summary.js"></script>
+<script src="data/scenes/index.js" onerror="void 0"></script>
+<script src="app.js"></script>
+</body>
+</html>
