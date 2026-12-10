@@ -308,12 +308,13 @@ def label_stats(lab, gt_inst):
 
 
 def manifest_md(m):
-    lines = ["| Scene | variants | label passes | labeled frames | labels before → after (base) | ghost | unlabeled masks/frame | hazards (template: t_hit, first camera TTC) |",
+    lines = ["| Scene | variants | label passes | labeled frames | labels before → after (base) | ghost | unlabeled masks/frame | hazards (variant: t_hit, first camera TTC) |",
              "|---|---|---|---|---|---|---|---|"]
     for s, r in m["scenes"].items():
         b = r["per_label_pass"].get(variant_name("nuscenes", "none", "clear"), {})
-        hz = "; ".join(f"{h['template']}: {h['t_hit']} s, {h['first_seen_camera_ttc_s']}" if h["placed"]
-                       else f"{h['template']}: not placed" for h in r["hazards"]) or "–"
+        # variant, not template: debris and static_car both use the "static" template
+        hz = "; ".join(f"{h['variant']}: {h['t_hit']} s, {h['first_seen_camera_ttc_s']}" if h["placed"]
+                       else f"{h['variant']}: not placed" for h in r["hazards"]) or "–"
         lines.append(f"| {s} | {r['variants']} | {r['label_passes']} | {r['frames_labeled']} | {b.get('before')} → {b.get('after')} "
                      f"| {b.get('ghost_rate')} | {b.get('unlabeled_actor_masks_per_frame')} | {hz} |")
     return "\n".join(lines) + "\n"

@@ -31,29 +31,39 @@ Quy ước: chỗ nào có ghi **chưa có nguồn** là suy luận của nhóm 
   - **(b)** Thêm một detector camera để các pass RGB có ý nghĩa.
   - Với hạn 14/12, nên làm **(a)**.
 - **Kết quả thử (a), 2026-12-10:**
-  - **Phạm vi:** scene-0061 + scene-0103, pass `nuscenes-none-clear`, 79 keyframe. Chạy `detect.py --corrupt` ([robo3d_c.py](robo3d_c.py)). Bảng mAP lưu ở `out/p5v2/robo3d_2scenes/` trên pod.
-  - **Cách đọc bảng:** "giữ lại" = mAP khi có nhiễu / mAP sạch. mAP sạch của real là 0.426, của sim là 0.345.
+  - **Phạm vi:** đủ 10 scene mini, pass `nuscenes-none-clear`, 404 keyframe. Chạy `detect.py --corrupt` ([robo3d_c.py](robo3d_c.py)). Bảng mAP lưu ở `out/p5v2/detector_map_<nhiễu>_<mức>.md` trên pod. Bản 2 scene chạy trước đó nằm ở `out/p5v2/robo3d_2scenes/`.
+  - **Cách đọc bảng:** "giữ lại" = mAP khi có nhiễu / mAP sạch. mAP sạch của real là 0.409, của sim là 0.265.
 
   | Nhiễu | nhẹ: real / sim | vừa: real / sim | nặng: real / sim |
   |---|---|---|---|
-  | fog | 0.81 / 0.90 | 0.56 / 0.52 | 0.07 / 0.03 |
-  | motion_blur | 0.93 / 0.90 | 0.86 / 0.85 | 0.86 / 0.89 |
-  | beam_missing | 0.75 / 0.78 | 0.58 / 0.55 | 0.37 / 0.37 |
-  | cross_sensor | 0.45 / 0.43 | 0.20 / 0.28 | 0.01 / 0.01 |
+  | fog | 0.78 / 0.86 | 0.52 / 0.52 | 0.06 / 0.07 |
+  | motion_blur | 0.93 / 0.90 | 0.89 / 0.86 | 0.83 / 0.82 |
+  | beam_missing | 0.74 / 0.80 | 0.54 / 0.62 | 0.33 / 0.43 |
+  | cross_sensor | 0.39 / 0.53 | 0.17 / 0.34 | 0.02 / 0.06 |
 
-  - **Tổng quát:** trung bình 12 ô, real giữ lại 0.54 và sim cũng 0.54. Lệch lớn nhất giữa sim và real ở một ô là 0.09 (fog nhẹ). Ở cả hai bên, thứ tự từ nhiễu ít hại đến nhiễu nhiều hại là như nhau: motion_blur, rồi beam_missing, rồi fog và cross_sensor.
-  - **Fog:** ở cùng mức sương, sim bị dời điểm nhiều hơn real khoảng 1.4 lần. Dù vậy, mAP giữ lại vẫn gần nhau.
+  - **Thứ hạng giống nhau:** tương quan Spearman giữa 12 ô của real và sim là 0.99. Cả hai bên đều xếp từ nhiễu ít hại đến nhiễu nhiều hại theo cùng một thứ tự: motion_blur, rồi beam_missing, rồi fog và cross_sensor.
+  - **Fog và motion_blur:** sim khớp real, mỗi ô lệch không quá 0.08.
+  - **Nhiễu làm mất tia (beam_missing, cross_sensor):** sim **bền hơn real** 0.06–0.17 ở mọi mức. Trung bình 12 ô, real giữ lại 0.52 còn sim 0.57. Điều này khớp với mục 1.2: mỗi tia của CARLA sạch, không nhiễu khoảng cách, nên ít tia hơn vẫn đủ để phát hiện vật. Đây là suy luận của nhóm, chưa kiểm chứng.
+  - **Kết luận cho báo cáo:**
+    - Dùng sim để **xếp hạng** độ bền theo loại nhiễu thì được.
+    - Với nhiễu làm mất tia, sim **ước lượng thấp** mức sụt mAP.
+  - **Fog:** ở cùng mức sương, sim bị dời điểm nhiều hơn real khoảng 1.4 lần (đo trên scene-0061). Dù vậy, mAP giữ lại vẫn gần nhau.
   - **Hai lỗi đã gặp và đã sửa:**
     - `[::2]` của cross_sensor phụ thuộc vào thứ tự điểm. Real lưu điểm theo lần bắn, CARLA lưu theo ring, nên cùng một dòng code cho hai kiểu hình học khác nhau. Cách sửa là chọn ring trực tiếp, cho kết quả giống hệt code gốc trên real.
     - Intensity của CARLA có trung vị khoảng 248, real khoảng 9. Thang này không ảnh hưởng fog, vì trong công thức của Robo3D nó tự triệt tiêu.
   - **Giới hạn:**
-    - Mới chạy 2 scene, nên AP từng lớp còn nhiễu. Ví dụ barrier của sim chỉ 0.125 do asset.
+    - Tỉ lệ giữ lại tính trên mAP gộp 8 lớp. Ở sim, các lớp có asset kém kéo mAP sạch xuống thấp (barrier 0.054, bicycle 0.0).
     - Mới có 4 trên 8 loại nhiễu của Robo3D.
-    - Cần chạy đủ 10 scene sau khi batch xong.
+    - Mức motion_blur lấy từ script SemanticKITTI-C.
+    - Mới đo một lần, chưa có khoảng tin cậy.
 
 ### 1.2 LiDAR của CARLA "sạch" hơn LiDAR thật, nên sim dễ hơn real
 - **Hiện trạng:**
-  - Trên scene-0061, mAP trên sim cao hơn real: car 0.68 so với 0.55, pedestrian 0.67 so với 0.50.
+  - Trên 10 scene (404 keyframe), mAP gộp của real là 0.409, của sim là 0.265:
+    - car gần bằng nhau (0.738 so với 0.705).
+    - pedestrian sim **dễ hơn** real (0.707 so với 0.603).
+    - Các lớp có asset kém thấp hơn hẳn: barrier 0.571 so với 0.054, bus 0.401 so với 0.158, cone 0.367 so với 0.160.
+  - Sim bền hơn real khi mất tia (mục 1.1).
   - CARLA 1.0 mặc định bỏ ngẫu nhiên 45% số điểm (`dropoff_general_rate 0.45`) cộng thêm một lớp bỏ theo cường độ, và không thêm nhiễu khoảng cách (`noise_stddev 0`) ([FLidarDescription](https://carla.org/Doxygen/html/de/d6f/structFLidarDescription.html), [RayCastLidar.cpp](https://carla.org/Doxygen/html/df/dec/RayCastLidar_8cpp_source.html)).
   - Số điểm mỗi sweep khớp với dữ liệu thật là nhờ cơ chế bỏ điểm này, không phải nhờ dual return ([HDL-32E datasheet](https://platformselect.autonomoustuff.com/wp-content/uploads/2019/05/HDL-32E_Datasheet_whitelabel.pdf): 695k điểm/s single return, 1.39 M dual).
 - **Người khác làm gì:**
