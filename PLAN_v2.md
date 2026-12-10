@@ -1,0 +1,170 @@
+# PLAN v2: vấn đề còn tồn tại và cách người khác đã giải quyết
+
+Cập nhật 2026-12-10. Hạn nộp: 14/12.
+
+Tài liệu này tổng hợp các vấn đề còn tồn tại của TwinDrive sau Phase 5, cùng cách các bài báo, tài liệu và diễn đàn đã xử lý những vấn đề tương tự.
+
+Vấn đề được xếp theo mức độ ảnh hưởng:
+- **Mức 1:** làm sai hoặc yếu kết luận của báo cáo.
+- **Mức 2:** làm giảm chất lượng dữ liệu, có cách sửa rẻ.
+- **Mức 3:** giới hạn đã biết, chỉ cần ghi vào báo cáo.
+- **Mức 0:** cách đang làm đã khớp với cách người khác làm.
+
+Quy ước: chỗ nào có ghi **chưa có nguồn** là suy luận của nhóm và cần tự kiểm tra trên pod. Các nguồn mới chỉ đọc qua phần tóm tắt, chưa đọc toàn văn.
+
+---
+
+## Mức 1: ảnh hưởng tới kết luận
+
+### 1.1 Các pass thời tiết chỉ đổi ảnh RGB, nhưng detector dùng LiDAR
+- **Hiện trạng:**
+  - Các pass `rain`, `fog`, `night` và `glare` chỉ render lại camera.
+  - PointPillars chỉ đọc LiDAR, nên không thấy thời tiết.
+  - Vì vậy đường cong "robustness theo thời tiết" đo bằng detector hiện tại sẽ phẳng.
+  - Nhóm cho rằng LiDAR raycast của CARLA không chịu ảnh hưởng của thời tiết, nhưng **chưa có nguồn** xác nhận.
+- **Người khác làm gì:**
+  - **Robo3D (ICCV 2023)** mô phỏng nhiễu trên nuScenes: fog, snow, wet ground, beam missing, crosstalk, incomplete echo, motion blur. Mỗi loại có 3 mức độ, có code, và chấm robustness bằng mCE/mRR ([paper](https://arxiv.org/pdf/2303.17597), [ICCV](https://openaccess.thecvf.com/content/ICCV2023/papers/Kong_Robo3D_Towards_Robust_and_Reliable_3D_Perception_against_Corruptions_ICCV_2023_paper.pdf), [code](https://www.github.com/ldkong1205/Robo3D)).
+  - **Dong et al. (CVPR 2023)** dùng 27 loại nhiễu cho 3D detection, gồm snow, rain, fog và strong sunlight. Họ kết luận rằng data augmentation chỉ giúp robustness rất ít.
+  - **MultiCorrupt** có 10 loại nhiễu, tác động lên LiDAR, lên camera, hoặc lên cả hai.
+- **Hướng xử lý (cần chọn một):**
+  - **(a)** Dùng fog/snow LiDAR của Robo3D làm "thời tiết" cho nhánh LiDAR. Chạy offline trên `LIDAR_TOP.npy` sẵn có, không cần CARLA.
+  - **(b)** Thêm một detector camera để các pass RGB có ý nghĩa.
+  - Với hạn 14/12, nên làm **(a)**.
+
+### 1.2 LiDAR của CARLA "sạch" hơn LiDAR thật, nên sim dễ hơn real
+- **Hiện trạng:**
+  - Trên scene-0061, mAP trên sim cao hơn real: car 0.68 so với 0.55, pedestrian 0.67 so với 0.50.
+  - CARLA 1.0 mặc định bỏ ngẫu nhiên 45% số điểm (`dropoff_general_rate 0.45`) cộng thêm một lớp bỏ theo cường độ, và không thêm nhiễu khoảng cách (`noise_stddev 0`) ([FLidarDescription](https://carla.org/Doxygen/html/de/d6f/structFLidarDescription.html), [RayCastLidar.cpp](https://carla.org/Doxygen/html/df/dec/RayCastLidar_8cpp_source.html)).
+  - Số điểm mỗi sweep khớp với dữ liệu thật là nhờ cơ chế bỏ điểm này, không phải nhờ dual return ([HDL-32E datasheet](https://platformselect.autonomoustuff.com/wp-content/uploads/2019/05/HDL-32E_Datasheet_whitelabel.pdf): 695k điểm/s single return, 1.39 M dual).
+- **Người khác làm gì:**
+  - TUM đo được khoảng cách sim–real khoảng 14% AP. Thêm một mô hình nhiễu đơn giản là khoảng cách giảm ([2303.01899](https://arxiv.org/abs/2303.01899)).
+  - Cách bỏ điểm của CARLA bị nhận xét là thô: chỉ xoá bớt điểm, không phụ thuộc vật liệu hay góc chiếu ([2209.10986](https://arxiv.org/abs/2209.10986)).
+  - Một số hướng khác: học mô hình bỏ tia từ dữ liệu ([PCGen 2210.08738](https://arxiv.org/abs/2210.08738)), làm nhiễu điểm lúc train ([JiSAM 2503.08422](https://arxiv.org/abs/2503.08422)), căn đặc trưng giữa hai miền ([2202.02666](https://arxiv.org/pdf/2202.02666v2)).
+- **Hướng xử lý:**
+  - Thử trên 1–2 scene với `noise_stddev > 0`, giá trị lấy theo độ chính xác trong datasheet.
+  - Hoặc áp nhiễu của Robo3D ở mục 1.1 lên LiDAR sim.
+  - Sau đó so lại tỉ lệ số điểm và chênh lệch mAP.
+  - Nếu không kịp, ghi vào phần giới hạn của báo cáo.
+  - Lưu ý: con số 14% là của bộ dữ liệu và detector trong bài kia, không áp thẳng vào dự án này được.
+
+### 1.3 Đánh giá bằng 1 sweep, trong khi config chuẩn dùng 10
+- **Hiện trạng:**
+  - Config nuScenes của mmdet3d nạp 10 sweep (`LoadPointsFromMultiSweeps sweeps_num=10`).
+  - Dự án chỉ lưu LiDAR ở các keyframe, nên cả sim lẫn real đều chạy 1 sweep.
+  - Phép so sim–real vẫn công bằng, nhưng mAP tuyệt đối thấp hơn các số công bố.
+- **Người khác làm gì:** không tìm riêng. Đây là cách đánh giá chuẩn theo config của mmdet3d.
+- **Hướng xử lý:**
+  - Replay đã tick đúng theo từng sweep 20 Hz, nên chỉ cần lưu thêm 9 tick trước mỗi keyframe.
+  - Chi phí: chạy lại 50 pass nhãn, khoảng 3.5 giờ và khoảng 200 MB mỗi pass.
+  - Chỉ làm nếu còn thời gian.
+
+---
+
+## Mức 2: chất lượng dữ liệu, có cách rẻ
+
+### 2.1 Bản đồ không khớp (Town10 / OSM so với nuScenes)
+- **Hiện trạng:**
+  - Town10 không phải Boston hay Singapore.
+  - OSM thiếu làn đỗ xe, vỉa hè và nhà.
+  - Bãi đỗ xe và đèn giao thông gây lỗi.
+- **Người khác làm gì:**
+  - **Không tìm thấy công cụ chuyển nuScenes sang OpenDRIVE.**
+  - Các hướng phổ biến: dựng map bằng [RoadRunner](https://in.mathworks.com/help/roadrunner/ug/export-to-carla.html), chuyển OSM sang xodr ([OpenTwinMap](https://arxiv.org/pdf/2511.21925) nhận xét bộ chuyển có sẵn của CARLA còn hạn chế), hoặc dựng lại bằng mạng nơ-ron ([Cam2Sim](https://arxiv.org/pdf/2607.04770)).
+  - Thread [NVIDIA NuRec](https://forums.developer.nvidia.com/t/missing-map-xodr-opendrive-and-related-map-metadata-for-usdz-exported-scene-in-carla-nurec-pipeline/370611) cũng xác nhận chưa có công cụ làm sẵn.
+  - [StyleVLA](https://arxiv.org/pdf/2603.09482) không sửa map mà **loại các frame lệch map**, ví dụ khi xe spawn ra ngoài đường.
+- **Hướng xử lý:** làm như StyleVLA. `replay.py` đã có `vehicles_on_driving_lane_pct`, chỉ cần đặt ngưỡng để loại hoặc gắn cờ frame.
+
+### 2.2 Kích thước asset lệch nhãn thật (walker, barrier, cone, proxy)
+- **Hiện trạng:**
+  - Chỉ có một mẫu barrier và dáng cone khác thật.
+  - Các loại vật không có asset phải dùng proxy.
+  - AP của barrier và cone trên sim thấp hơn real.
+- **Người khác làm gì:**
+  - [Synth It Like KITTI 2502.15076](https://arxiv.org/pdf/2502.15076) gặp bbox CARLA sai kích thước tùy blueprint. Họ thay bằng kích thước đo từ nhiều lần quét LiDAR, lưu vào JSON, không phải build lại CARLA. Bài này cũng nhắc rằng kích thước xe trung bình khác nhau giữa các vùng làm detector khó tổng quát hoá.
+  - [2309.06547](https://arxiv.org/pdf/2309.06547) gặp một loại xe có bbox extent bằng 0.
+- **Hướng xử lý:**
+  - Lập một bảng: mỗi blueprint đang dùng, kích thước đo được so với kích thước nhãn nuScenes.
+  - Dùng bảng đó để giải thích AP của barrier và cone trong PHASE_5.
+
+### 2.3 Ảnh bị nhòe khi actor dịch chuyển tức thời
+- **Hiện trạng:**
+  - Camera RGB của CARLA 1.0 không có thuộc tính `motion_blur_*`.
+  - Chỉ có `enable_postprocess_effects`, và tùy chọn này tắt **toàn bộ** hậu kỳ ([CARLA docs](https://carla.readthedocs.io/en/0.9.6/cameras_and_sensors/)).
+- **Người khác làm gì:**
+  - Unreal coi teleport là chuyển động nhanh nên làm nhòe.
+  - Cách được báo cáo là tắt motion blur, áp cho mọi thứ ([UE forum 1](https://forums.unrealengine.com/t/setactorlocation-teleport-checkbox-should-also-have-option-to-disable-motion-blur-on-teleport/155910), [UE forum 2](https://forums.unrealengine.com/t/solved-visual-glitch-when-transforming-player-pawn-video/113417)).
+  - Không tìm thấy nguồn nào riêng cho CARLA.
+- **Hướng xử lý:** render thử 1 khung với `enable_postprocess_effects=False`, so với ảnh hiện tại, rồi quyết định. Thử mất vài phút.
+
+### 2.4 Chưa có template nguy hiểm kiểu cut-in
+- **Hiện trạng:** đang có `static_car`, `debris` và `ped_dart`, chưa có xe cắt ngang làn.
+- **Người khác làm gì:**
+  - [CAT](https://par.nsf.gov//servlets/purl/10477448) biến log thật thành tình huống nguy hiểm bằng cách lấy mẫu lại quỹ đạo theo mức rủi ro. Đây là cách gần nhất với "sinh từ log thật".
+  - [KING](https://arxiv.org/pdf/2204.13683) (chạy trên CARLA) và [AdvSim](https://arxiv.org/pdf/2101.06549) tối ưu quỹ đạo qua mô hình xe đạp (bicycle model). STRIVE tối ưu trong không gian ẩn của CVAE và mất vài phút cho mỗi kịch bản.
+  - Hướng mới hơn: [ScenGE](https://arxiv.org/html/2508.14527v2) (LLM + Scenic chạy trên CARLA), [IntSim](https://pdf.arxiv.org/pdf/2503.05180), [DeepMF](https://arxiv.org/pdf/2412.17487).
+- **Hướng xử lý:**
+  - Một cut-in đơn giản: lấy một xe có thật trong log, chèn quỹ đạo đổi làn vào trước ego bằng spline.
+  - Tái dùng phần kiểm tra overlap và tốc độ của `static_car`.
+  - Không triển khai KING hay AdvSim trước 14/12.
+
+### 2.5 Nhãn "ma" cho vật bị che
+- **Hiện trạng:** đã lọc bằng visibility (điểm bề mặt + depth) và `occlusion_filter`. Tỉ lệ ghost đo được ở scene-0061 là 0.188.
+- **Người khác làm gì:** [2509.16773](https://arxiv.org/pdf/2509.16773) gặp đúng lỗi bbox CARLA sinh nhãn cho vật nằm sau toà nhà, gây false positive.
+- **Hướng xử lý:** giữ cách hiện tại. Đưa tỉ lệ ghost vào bảng kết quả, và kiểm bằng QA (`qa.py`, mục `not_visible`).
+
+---
+
+## Mức 3: giới hạn đã biết, ghi vào báo cáo
+
+### 3.1 Người đi bộ bị dịch chuyển tức thời, dáng đi máy móc
+- **Người khác làm gì:**
+  - Walker của CARLA di chuyển theo hàm dáng đi toán học ([2308.09080](https://arxiv.org/pdf/2308.09080)).
+  - [HABIT](https://arxiv.org/html/2511.19109v1) retarget 4.730 chuyển động SMPL vào CARLA.
+  - [AETHER](https://arxiv.org/pdf/2611.37062) dựng lại nuScenes với người biến dạng (OmniRe).
+  - [JaywalkerVR](https://arxiv.org/html/2407.04843v1) dùng VR để thu chuyển động người.
+- **Đánh giá:** các hướng trên đều là dự án lớn, nên chỉ ghi là giới hạn.
+
+### 3.2 Khoảng cách miền ảnh (sim so với real)
+- **Người khác làm gì:**
+  - [2211.12873](https://arxiv.org/pdf/2211.12873) đo FID giữa ảnh CARLA và ảnh thật.
+  - [2510.10203](https://arxiv.org/pdf/2510.10203v3) chỉ ra FID có giới hạn và đề xuất một metric theo style.
+  - [CARLA2Real](https://arxiv.org/html/2410.18238v4) giảm khoảng cách bằng cách biến đổi ảnh.
+  - Một luận văn năm 2025 so nuScenes với carlaScenes, nhưng tập trung vào LiDAR.
+- **Hướng xử lý:** chỉ đo FID giữa sim và real để báo cáo, không sửa.
+
+### 3.3 Principal point lệch tâm
+- **Người khác làm gì:** CARLA không cho đặt trực tiếp principal point ([IBISCape](https://arxiv.org/pdf/2206.13455), [DriveAdapter](https://github.com/OpenDriveLab/DriveAdapter/blob/main/camera_calibration/README.md)). Không tìm thấy cách làm chuẩn.
+- **Hướng xử lý:** giữ cách đo và báo cáo phần lệch (`iou_gt_centered`).
+
+### 3.4 Vài frame đầu chỉ thấy bánh xe
+- **Người khác làm gì:** **Không tìm thấy** báo cáo CARLA nào trùng triệu chứng. Kết quả tìm kiếm chỉ ra các lỗi vật lý xe ([#4967](https://github.com/carla-simulator/carla/discussions/4967)).
+- **Hướng xử lý (chưa có nguồn):** chạy thêm vài tick khởi động sau khi spawn, trước frame đầu tiên được ghi.
+
+### 3.5 mmdet3d chạy theo lô (batch > 1) cho kết quả lệch frame
+- **Người khác làm gì:** không thấy issue nào nói lỗi này ([issues](https://www.Github.com/open-mmlab/mmdetection3d/issues), [changelog](https://mmdetection3d.readthedocs.io/en/latest/notes/changelog.html)).
+- **Hướng xử lý:**
+  - Giữ `batch_size=1`. Box đã được kiểm tra khớp tới 0.1 m.
+  - Nguyên nhân gốc vẫn chưa rõ.
+
+---
+
+## Mức 0: đã xử lý đúng hướng
+
+| Vấn đề | Cách dự án làm | Nguồn xác nhận hướng đi |
+|---|---|---|
+| Radar báo vận tốc 0 cho actor teleport | `v_track` tính vận tốc từ track ([rig.py](rig.py)) | CARLA tính vận tốc radar từ vị trí ở tick trước ([Radar.cpp](https://carla.org/Doxygen/html/d5/d99/Radar_8cpp_source.html)). `set_target_velocity` trễ 2 frame ([API](https://carla.readthedocs.io/en/0.9.11/python_api/)). C-Shenron cũng thấy vận tốc radar CARLA đo sai ([paper](https://wcsng.ucsd.edu/files/c-shenron_paper.pdf)). |
+| Instance id ≠ actor.id | Lập bảng ánh xạ id → actor ngay lúc capture | [Docs CARLA](https://carla.readthedocs.io/en/latest/tuto_G_instance_segmentation_sensor/). [Blog](https://jsp-coding.tistory.com/55) gặp cùng lỗi và phải patch `ActorRegistry.cpp`. `GetUniqueID` bị tái sử dụng sau khi object bị huỷ ([UE API](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/CoreUObject/UObjectBase/GetUniqueID)). Rủi ro: phải lập lại bảng sau mỗi lần respawn. |
+| Vulkan hết VRAM hoặc rò bộ nhớ (UE5) | Restart server mỗi scene (`scripts/restart_carla.sh`) | [UE 5.6 leak](https://forums.unrealengine.com/t/memory-leak-in-ue-5-6-in-linux/2684392), [UE 5.5+ GPU leak](https://forums.unrealengine.com/t/ue-5-5-gpu-memory-leak/2681066), [OOM](https://forums.unrealengine.com/t/failed-to-allocate-device-memory-leads-to-fatal-error/2571494), [UE 5.8 + 3090 Ti](https://forums.unrealengine.com/t/ue-5-8-release-instant-vulkan-crash-vk-error-device-lost-on-linux-with-rtx-3090-ti-nvidia-driver/2729632/9.md). Driver chỉ trả bộ nhớ khi device bị huỷ, và chưa có bản sửa phía engine. |
+| Vật lơ lửng hoặc chìm (cầu thang, cầu) | `ground_snap` dùng `world.cast_ray` ([replay.py](replay.py)) | Diễn đàn chỉ khuyên nâng z rồi thả rơi ([UE](https://forums.unrealengine.com/t/why-do-my-spawned-characters-fall-through-the-map/483193.md), [Panda3D](https://discourse.panda3d.org/t/actor-falls-through-ground/14068)). Cách của dự án chính xác hơn. Không có nguồn nào riêng cho CARLA. |
+| Hướng mặt trời trong pass glare | `sun_azimuth_angle = anchor_yaw` | Đã kiểm tra bằng mắt trên ảnh t=0 ([PHASE_5.md](PHASE_5.md)). |
+
+---
+
+## Thứ tự làm trước 14/12
+
+1. **1.1(a) + 1.2:** chạy nhiễu Robo3D lên LiDAR sim, rồi detect và evaluate lại. Làm offline, không cần CARLA.
+2. **2.3:** thử `enable_postprocess_effects=False`, mất vài phút trên pod.
+3. **2.1:** đặt ngưỡng `vehicles_on_driving_lane_pct` để loại hoặc gắn cờ frame.
+4. **2.2:** lập bảng kích thước blueprint so với nhãn nuScenes.
+5. **2.4** và **1.3:** chỉ làm nếu còn thời gian.
+6. Toàn bộ **Mức 3:** ghi vào phần giới hạn của báo cáo.

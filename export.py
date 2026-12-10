@@ -38,7 +38,7 @@ import rig
 MIN_MASK_PX = rig.MIN_MASK_PX
 MIN_VISIBILITY = 0.1
 DEPTH_TOL = 0.3  # m
-# shortcut: CARLA 0.9.14+ semantic tags (Pedestrian, Rider, Car, Truck, Bus, Train, Motorcycle, Bicycle); check if 1.0 renumbers
+# carla.CityObjectLabel Pedestrians, Rider, Car, Truck, Bus, Train, Motorcycle, Bicycle: same numbers on CARLA 1.0 (2026-12-10)
 ACTOR_TAGS = (12, 13, 14, 15, 16, 17, 18, 19)
 NEAR_CATEGORY = {"vehicle.emergency.ambulance", "vehicle.emergency.police", "vehicle.bus.bendy"}  # PLAN.md section 5, tier 2
 

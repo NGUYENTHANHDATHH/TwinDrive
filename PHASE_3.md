@@ -48,7 +48,7 @@ Rig dựng từ nuScenes có thêm `intrinsic` và `nuscenes` (extrinsic thật)
 | **Actor dịch bằng transform luôn có vận tốc = 0** với radar | Vật đang chạy bị radar coi là đứng yên → thêm cột `v_track` |
 | Actor **mới spawn** chỉ render bánh xe trong 2 frame đầu | Sau khi spawn, tick khởi động 3 lần |
 | Sensor nhảy từ chỗ đỗ về xe ego ở tick đầu → radar ra vận tốc hàng trăm m/s | Đặt sensor ở pose ego đầu tiên trước khi tick khởi động |
-| 700k điểm/s chỉ cho 0.5 lần số điểm thật trên mỗi vật | Dùng 1.39 M điểm/s (HDL-32E dual return, đúng như nuScenes ghi) |
+| 700k điểm/s chỉ cho 0.5 lần số điểm thật trên mỗi vật | Dùng 1.39 M điểm/s. Lý do thật (kiểm tra 10/12/2026): CARLA mặc định bỏ ngẫu nhiên 45% số điểm (`dropoff_general_rate`) và thêm một lớp bỏ theo cường độ, nên 1.39 M tia còn khoảng 36k điểm mỗi sweep, gần với nuScenes (~35k). Không phải do mô phỏng dual return |
 
 ## Output (`out/replay/<scene>/`)
 

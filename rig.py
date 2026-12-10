@@ -28,8 +28,9 @@ import convert as cv
 from refine import in_box
 
 B = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]])
-# HDL-32E as used by nuScenes: 32 channels, 20 Hz, "up to ~1.39 M points/s" (dual return: two points per
-# hit on solid surfaces). 700k (single return) gave half the real points per object on scene-0061.
+# HDL-32E as used by nuScenes: 32 channels, 20 Hz. 1.39 M rays/s matches the real point count (~35k per sweep)
+# only because CARLA's defaults, not set here, drop points at random (dropoff_general_rate 0.45, plus an
+# intensity-based drop) and add no range noise (noise_stddev 0); 700k gave half. Checked on CARLA 1.0, 2026-12-10.
 LIDAR_ATTRS = {"channels": 32, "range": 70, "rotation_frequency": 20, "points_per_second": 1390000,
                "upper_fov": 10, "lower_fov": -30}
 # shortcut: one cone for the ARS 408 (real: near mode +-60 deg / 70 m and far mode +-9 deg / 250 m);

@@ -98,7 +98,10 @@ def main():
     ap.add_argument("--dataroot", required=True)
     ap.add_argument("--version", default="v1.0-mini")
     ap.add_argument("--out", default="out/p5v2")
+    ap.add_argument("--corrupt", help="score detections_<name>_<severity>.json (detect.py --corrupt) "
+                                      "into detector_map_<name>_<severity>.json/.md")
     a = ap.parse_args()
+    suffix = "" if not a.corrupt else "_" + a.corrupt.replace(":", "_")
     from nuscenes.eval.detection.config import config_factory
     from nuscenes.nuscenes import NuScenes
     CFG = config_factory("detection_cvpr_2019")
@@ -108,9 +111,9 @@ def main():
     for scene in sorted(s for s in os.listdir(a.out) if s.startswith("scene-")):
         for variant in sorted(os.listdir(os.path.join(a.out, scene))):
             d = os.path.join(a.out, scene, variant)
-            if not os.path.exists(os.path.join(d, "detections.json")):
+            if not os.path.exists(os.path.join(d, f"detections{suffix}.json")):
                 continue
-            with open(os.path.join(d, "detections.json")) as f:
+            with open(os.path.join(d, f"detections{suffix}.json")) as f:
                 det = json.load(f)["frames"]
             with open(os.path.join(d, "labels.json")) as f:
                 lab = {fr["sample_token"]: fr for fr in json.load(f)["frames"]}
@@ -128,7 +131,7 @@ def main():
         rows["all"] = score(pooled)
         result[variant] = rows
 
-    with open(os.path.join(a.out, "detector_map.json"), "w") as f:
+    with open(os.path.join(a.out, f"detector_map{suffix}.json"), "w") as f:
         json.dump(result, f, indent=1)
     lines = ["| Label pass | Scene | Frames | mAP real | mAP sim | Gap (real - sim) |", "|---|---|---|---|---|---|"]
     lines += [f"| {v} | {s} | {r['frames']} | {r['mAP_real']} | {r['mAP_sim']} | {r['gap']} |"
@@ -138,7 +141,7 @@ def main():
         lines += ["", f"AP per class, {v}, all scenes: " + ", ".join(f"{c} {r['AP_real'][c]} / {r['AP_sim'][c]}" for c in r["classes"])
                   + " (real / sim)"]
     md = "\n".join(lines) + "\n"
-    with open(os.path.join(a.out, "detector_map.md"), "w") as f:
+    with open(os.path.join(a.out, f"detector_map{suffix}.md"), "w") as f:
         f.write(md)
     print(md)
 

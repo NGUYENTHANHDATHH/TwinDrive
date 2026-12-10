@@ -12,7 +12,8 @@ def test_ego_lidar_round_trip(tmp_path):
     np.save(tmp_path / "LIDAR_TOP.npy", ego)
     pts = detect.sim_points(tmp_path / "LIDAR_TOP.npy", R, t)
     assert np.allclose(pts[:, :3] @ R.T + t, ego[:, :3], atol=1e-5)
-    assert np.allclose(pts[:, 3], ego[:, 3] * 255) and not pts[:, 4].any()
+    assert np.allclose(pts[:, 3], ego[:, 3] * 255) and pts[:, 4].min() >= 0
+    assert not detect.model_points(pts.copy(), None, "tok")[:, 4].any()  # ring -> time lag 0
     # a box detected at the first point (bottom 0.75 m below it), heading along lidar x
     x, y, z = pts[0, :3]
     pred = {"bboxes_3d": [[x, y, z - 0.75, 4.5, 1.9, 1.5, 0.0, 0, 0]], "scores_3d": [0.9], "labels_3d": [0]}
