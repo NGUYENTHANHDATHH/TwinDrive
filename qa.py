@@ -5,6 +5,10 @@ reviewers, then the QA pass rate and the agreement between two reviewers from th
       -> <out>/qa/sheets/<id>.jpg, <out>/qa/checklist.csv, <out>/qa/README.md (reviewer guide)
   python qa.py score --out out/p5v2 --csv <out>/qa/checklist_A.csv [--second <out>/qa/checklist_B.csv]
       -> <out>/qa/qa_score.json
+  python qa.py split --out out/p5v2 [--names A,B,C,D]
+      -> <out>/qa/split/<name>/ (own sheets + chinh_<name>.csv, lan2_<name>.csv), one folder to send to each reviewer
+  python qa.py merge --out out/p5v2
+      -> <out>/qa/primary.csv, <out>/qa/second.csv from the filled files in split/, then the score
 
 Sample: every frame of every finished variant (weather passes included: their images differ, their labels are the
 label pass's), stratified by variant kind (rig x hazard x weather): the same count from each kind, scenes mixed.
@@ -19,6 +23,7 @@ import json
 import math
 import os
 import random
+import shutil
 
 import numpy as np
 
@@ -166,30 +171,92 @@ def readme(n, n2):
     checks = "\n".join(f"| `{c}` | {d} |" for c, d in CHECKS)
     return f"""# Hướng dẫn kiểm tra nhãn (QA)
 
-Có {n} khung hình cần kiểm tra, mỗi khung là một ảnh trong `sheets/`: 6 camera của xe, hàng trên nhìn phía trước, hàng dưới nhìn phía sau.
+## Bạn đang làm gì?
 
-## Cách làm
+Chúng ta phát lại cảnh giao thông thật trong phần mềm mô phỏng CARLA để tạo ảnh kèm **nhãn** (khung hộp đánh dấu xe, người, vật cản). Máy tự gắn nhãn nên có thể sai. Việc của bạn là **nhìn ảnh và đánh dấu loại lỗi nào xuất hiện**. Bạn không cần sửa ảnh hay sửa nhãn.
 
-1. Copy `checklist.csv` thành `checklist_<tên bạn>.csv` (mỗi người một file, không sửa file gốc).
-2. Người kiểm tra 1 làm **tất cả** các dòng. Người kiểm tra 2 chỉ làm các dòng có `review2 = 1` ({n2} dòng) và **không xem** file của người 1.
-3. Mỗi dòng: mở ảnh ở cột `image`, ghi tên vào cột `reviewer`. Với mỗi cột lỗi bên dưới, ghi `1` nếu lỗi đó xuất hiện **ít nhất một lần** trong khung hình, để trống hoặc ghi `0` nếu không có. Ghi chú ngắn vào `note` nếu cần (camera nào, vật nào).
-4. Dòng nào có điền `reviewer` mới được tính, nên có thể làm dần.
+Cả nhóm có {n} ảnh, trong đó {n2} ảnh được người thứ hai chấm lại để xem hai người có chấm giống nhau không.
 
-## Ký hiệu trên ảnh
+## Các bước
 
-- **Tô màu + box 3D:** nhãn được giữ. Xanh lá: xe. Xanh dương: người. Tím: vật nguy hiểm được chèn vào (kèm TTC, số giây trước khi xe mình chạm tới). Vàng: vật khác (cọc, rào chắn).
-- Mặt trước của box vẽ **đậm hơn**: dùng để xem hướng có đúng không.
-- **Khung đỏ mảnh:** nhãn bị lọc ở camera này (`too_small`: quá nhỏ, `occluded`: bị che gần hết). Đây là chủ ý, **không** tính là lỗi `missing`.
-- Dòng đầu ảnh ghi scene, biến thể (rig-hazard-thời tiết), thời điểm và số nhãn.
+1. Giải nén thư mục được gửi. Ảnh nằm trong `sheets/`.
+2. Mở file CSV được giao bằng Excel hoặc Google Sheets. Mỗi dòng là một ảnh.
+3. Mở ảnh có tên ghi ở cột `image` (ví dụ `sheets/007.jpg`). **Phóng to** để xem từng camera.
+4. Ghi tên bạn vào cột `reviewer`. **Dòng không có tên sẽ không được tính**, kể cả đã đánh dấu lỗi.
+5. Xem lần lượt 9 cột lỗi. Lỗi nào xuất hiện **ít nhất một lần** trong ảnh (ở bất kỳ camera nào) thì ghi `1`. Không có thì để trống.
+6. Ghi ngắn vào cột `note` camera nào, vật nào. Ví dụ: `CAM_FRONT: xe con nằm trên vỉa hè`.
+7. Lưu file, giữ nguyên tên, định dạng **CSV UTF-8** (ngăn cách bằng dấu phẩy). Không xoá, thêm hay đổi thứ tự cột.
 
-## Các cột lỗi
+Không cần làm một lượt, có thể lưu lại rồi làm tiếp. Hãy **tự chấm**, không xem bài của người khác.
+
+## Cách đọc một ảnh
+
+Mỗi ảnh gồm 6 camera gắn quanh xe thu dữ liệu (gọi là "xe mình", không xuất hiện trong ảnh):
+
+| | Trái | Giữa | Phải |
+| --- | --- | --- | --- |
+| Hàng trên (nhìn trước) | `CAM_FRONT_LEFT` | `CAM_FRONT` | `CAM_FRONT_RIGHT` |
+| Hàng dưới (nhìn sau) | `CAM_BACK_LEFT` | `CAM_BACK` | `CAM_BACK_RIGHT` |
+
+Dòng chữ trên cùng: số ảnh, tên cảnh, **tên biến thể**, thời điểm, số nhãn được giữ (`labels kept`) và số nhãn không vẽ được (`ghost`, bỏ qua).
+
+| Trên ảnh | Nghĩa |
+| --- | --- |
+| Hộp **xanh lá** | Xe (ô tô, xe tải, xe máy, xe đạp) |
+| Hộp **xanh dương** | Người |
+| Hộp **tím** (chữ `HAZARD`) | Vật nguy hiểm được cố ý chèn vào. `ttc` là số giây trước khi xe mình chạm tới |
+| Hộp **vàng** | Vật khác: cọc tiêu, rào chắn |
+| Cạnh hộp vẽ **đậm hơn** | Mặt trước của vật, dùng để xem hướng |
+| Khung **đỏ mảnh** (`too_small`, `occluded`) | Máy cố ý bỏ nhãn vì vật quá nhỏ hoặc bị che. **Không phải lỗi** |
+
+## Tên biến thể
+
+Tên có dạng `góc camera - tình huống - thời tiết`, ví dụ `nuscenes-ped_dart-rain`.
+
+| Phần | Giá trị | Bạn phải thấy |
+| --- | --- | --- |
+| Góc camera | `nuscenes` | Bình thường |
+| | `yaw10_up30` | Camera xoay 10 độ và cao hơn 30 cm, không phải lỗi |
+| Tình huống | `none` | Không chèn gì |
+| | `static_car` | Một ô tô đứng yên chắn trong làn xe mình |
+| | `debris` | Một thùng carton nằm trong làn xe mình |
+| | `ped_dart` | Một người lao ra đường từ sau xe tải |
+| Thời tiết | `clear` | Trời quang |
+| | `rain` | Mưa, đường ướt |
+| | `fog` | Sương mù |
+| | `night` | Ban đêm |
+| | `glare` | Mặt trời thấp, chói thẳng phía trước |
+
+Vật nguy hiểm không phải lúc nào cũng lọt vào ảnh (chưa xuất hiện hoặc đã đi qua). Không thấy hộp tím thì không tính là lỗi.
+
+## 9 cột lỗi
 
 | Cột | Ghi 1 khi |
 | --- | --- |
 {checks}
 
-Không chắc thì ghi `1` và giải thích ở `note`.
+## Trường hợp hay gặp
+
+| Bạn thấy | Ghi `1` vào |
+| --- | --- |
+| Ô tô chạy hoặc đỗ trên vỉa hè | `implausible` |
+| Camera bị tường che gần hết, hoặc nhìn xuyên vào trong nhà | `implausible`, ghi note `xe mình trong tường` |
+| Xe cắm một phần vào tường, cây, cột hoặc xe khác | `penetration` |
+| Hộp đúng chỗ nhưng bánh xe hoặc chân người không chạm đất | `floating` |
+| Có người hoặc xe nhìn rõ mà không có hộp nào, kể cả khung đỏ | `missing` |
+| Hộp vẽ vào bức tường vì vật nằm hẳn phía sau | `not_visible` |
+
+**Không** tính là lỗi: khung đỏ; vật rất nhỏ ở xa; nhà cửa, đường phố không giống ngoài đời; hình dáng xe, người hơi giả vì là đồ hoạ.
+
+Một ảnh có thể có nhiều lỗi, đánh dấu tất cả. Ảnh không có lỗi nào thì chỉ cần ghi tên. Không chắc thì ghi `1` và giải thích ở `note`.
 """
+
+
+def person_readme(name, guide):
+    return (f"# Phần việc của {name}\n\n"
+            f"1. `chinh_{name}.csv`: phần chấm chính.\n"
+            f"2. `lan2_{name}.csv`: chấm lại một số ảnh của người khác, cách làm giống hệt.\n\n"
+            "Chấm xong cả hai thì gửi lại **đúng hai file CSV này**.\n\n" + guide)
 
 
 def read_review(path):
@@ -236,18 +303,80 @@ def score(a):
     print(json.dumps(res, indent=1, ensure_ascii=False))
 
 
+def read_rows(path):
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        if "reviewer" not in (reader.fieldnames or []):
+            raise SystemExit(f"{path}: no 'reviewer' column (save as comma-separated CSV UTF-8)")
+        return [{**r, "id": r["id"].zfill(3)} for r in reader]  # Excel turns 007 into 7
+
+
+def write_rows(path, rows, fields):
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(rows)
+
+
+def split(a):
+    """Row i is reviewed by person i % n; its second review (review2 = 1) goes to the next person."""
+    names = [s.strip() for s in a.names.split(",") if s.strip()]
+    if len(set(names)) != len(names) or len(names) < 2:
+        raise SystemExit("--names needs at least 2 different names")
+    qa = os.path.join(a.out, "qa")
+    root = os.path.join(qa, "split")
+    if os.path.exists(root):
+        raise SystemExit(f"{root} already exists (it may hold filled reviews): move or delete it first")
+    rows = read_rows(os.path.join(qa, "checklist.csv"))
+    with open(os.path.join(qa, "README.md"), encoding="utf-8") as f:
+        guide = f.read()
+    n = len(names)
+    for k, name in enumerate(names):
+        first = rows[k::n]
+        second = [r for i, r in enumerate(rows) if (i + 1) % n == k and r["review2"] == "1"]
+        d = os.path.join(root, name)
+        os.makedirs(os.path.join(d, "sheets"))
+        for r in first + second:
+            shutil.copy(os.path.join(qa, r["image"]), os.path.join(d, r["image"]))
+        write_rows(os.path.join(d, f"chinh_{name}.csv"), first, list(rows[0]))
+        write_rows(os.path.join(d, f"lan2_{name}.csv"), second, list(rows[0]))
+        with open(os.path.join(d, "README.md"), "w", encoding="utf-8") as f:
+            f.write(person_readme(name, guide))
+        print(f"{name}: {len(first)} primary + {len(second)} second review -> {d}")
+
+
+def merge(a):
+    qa = os.path.join(a.out, "qa")
+    root = os.path.join(qa, "split")
+    fields = list(read_rows(os.path.join(qa, "checklist.csv"))[0])
+    paths = []
+    for prefix, out_name in (("chinh", "primary.csv"), ("lan2", "second.csv")):
+        done, total = [], 0
+        for name in sorted(os.listdir(root)):
+            rows = read_rows(os.path.join(root, name, f"{prefix}_{name}.csv"))
+            filled = [r for r in rows if r["reviewer"].strip()]
+            print(f"{prefix}_{name}.csv: {len(filled)}/{len(rows)} reviewed")
+            done, total = done + filled, total + len(rows)
+        paths.append(os.path.join(qa, out_name))
+        write_rows(paths[-1], sorted(done, key=lambda r: r["id"]), fields)
+        print(f"{out_name}: {len(done)}/{total}")
+    a.csv, a.second = paths
+    score(a)
+
+
 def main():
     ap = argparse.ArgumentParser(description="QA sample sheets and QA score.")
-    ap.add_argument("cmd", choices=("sample", "score"))
+    ap.add_argument("cmd", choices=("sample", "score", "split", "merge"))
     ap.add_argument("--out", default="out/p5v2")
     ap.add_argument("--rate", type=float, default=0.05, help="share of all frames to review (PLAN.md: 5-10 %%)")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--names", default="A,B,C,D", help="split: reviewer names, comma-separated")
     ap.add_argument("--csv", help="score: the first reviewer's filled checklist")
     ap.add_argument("--second", help="score: the second reviewer's checklist (agreement on the shared rows)")
     a = ap.parse_args()
     if a.cmd == "score" and not a.csv:
         ap.error("score needs --csv")
-    sample(a) if a.cmd == "sample" else score(a)
+    {"sample": sample, "score": score, "split": split, "merge": merge}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -124,6 +124,52 @@ Quy ước: chỗ nào có ghi **chưa có nguồn** là suy luận của nhóm 
     - Kết luận: map lệch giải thích khoảng 1/3 khoảng chênh.
   - **Lưu ý:** lọc frame cũng làm đổi tập scene và số vật mỗi lớp. Ví dụ bus còn ít mẫu, và phần lớn scene-0916 bị loại. Vì vậy cần đọc như một xu hướng, chưa phải phép đo chính xác.
   - **Lỗi đã gặp và đã sửa:** truy vấn `get_waypoint(lane_type=Any)` trả về một trong các làn chồng nhau, thường không phải làn Driving. Kết quả là tỉ lệ trên làn Driving thấp hơn số của replay 4–16 điểm phần trăm. Cách sửa là hỏi từng loại làn, Driving trước. Sau khi sửa, số khớp đúng với replay ở cả 10 scene.
+- **Thử hướng B (anchor tốt hơn), 2026-12-10:** [anchor_search.py](anchor_search.py), kết quả ở `out/anchor_search/anchor_search.md`. Map được dựng ở phía client từ OpenDRIVE, không render.
+  - **Phạm vi:** 3 town có trên pod (Town10HD_Opt, Town12, Town15) × 2 cách chấm điểm:
+    - `current`: cách replay đang dùng.
+    - `center`: phần điểm của ego chỉ được tính khi ego nằm trong nửa giữa của làn.
+  - **Kiểm tra đối chiếu:** Town10 với `current` cho ra đúng anchor và đúng tỉ lệ ego/xe trên làn của batch hiện tại.
+  - **Chỉ số gộp** = trung bình của (% ego nằm giữa làn) và (% box xe nằm trên đường). Bảng dưới là trung bình 10 scene.
+
+  | Cách chọn | Ego trên làn | Ego giữa làn | Xe trên đường | Chỉ số gộp |
+  |---|---|---|---|---|
+  | Town10 + current (đang dùng) | 92 | 60 | 60 | 59.6 |
+  | Town10 + center | 93 | 68 | 60 | 63.8 |
+  | Chọn town + điểm tốt nhất cho từng scene | — | — | — | 75.1 |
+
+  - **Lựa chọn tốt nhất theo scene:**
+    - Town12 cho 0103, 0796, 0916, 1077, 1094, 1100.
+    - Town15 cho 0757.
+    - Town10 + center cho 0061, 0655.
+    - Town10 giữ nguyên cho 0553.
+    - Các scene tăng nhiều nhất: 0796 (46 → 85), 0757 (64 → 84), 0061 (52 → 76).
+  - **Giới hạn:**
+    - Con số 75.1 chọn trên chính chỉ số đem ra đo, nên hơi lạc quan.
+    - "Ego giữa làn" đo không đúng ở nút giao, vì `get_waypoint` trả về một trong các làn chồng nhau. Ví dụ 0757 với Town10 + center đo ra chỉ 10%.
+    - Bãi đỗ xe (0916) vẫn chỉ khoảng 35–44% xe nằm trên đường, vì không town nào có bãi đỗ khớp.
+  - **Chưa kiểm tra:**
+    - Ảnh render trên Town12 và Town15. Đây là map lớn có cao độ (anchor ở z ≈ 360–370 m) và tile được nạp dần.
+    - VRAM: lên 14.8 GB khi load hai map này.
+    - `ground_snap` trên địa hình có cao độ.
+    - Phong cảnh có hợp với Boston và Singapore không.
+  - **Render thử 0796 trên Town12 (RGB, 2026-12-10):** replay đã có `--map` và `--anchor-pose`.
+    - Lần 1 hỏng: đường dốc lên khoảng 8 m trên 200 m, nhưng ego giữ z của anchor nên camera chui xuống dưới đường. `ground_snap` chỉ tìm được mặt đất cho 260/716 box.
+    - Sửa bằng `follow_road` trong replay.py: nâng z của ego và mọi track theo cao độ đường dưới nó (pitch chưa đổi theo độ dốc).
+    - Lần 2 đạt: `ground_snap` 716/716, median |dz| 0.54 m. Ego 100% trên làn, xe 61%. Ảnh cho thấy cao tốc có dải phân cách, xe nằm trên mặt đường. VRAM 14 GB.
+    - Còn lại: chưa chạy LiDAR, nhãn, detect; chưa thử Town15. Vì `follow_road` cũng chạy trên Town10, nếu batch chạy lại thì z sẽ khác batch cũ một chút ở chỗ đường dốc.
+  - **Render thử 0757 trên Town15 (anchor `center`, RGB, 2026-12-10):** render chạy đúng, ảnh có đường và ngã ba trong rừng thưa, VRAM 12 GB. Tuy vậy kết quả kém hơn Town10, nên 0757 giữ Town10:
+
+    | 0757 | Town10 (batch) | Town15 |
+    |---|---|---|
+    | Box tìm được mặt đất | 550/563 | 443/563 |
+    | Xe con lệch khỏi đường | 16.5% | 35% |
+    | Xe con lơ lửng hoặc lún | 0% | 27.6% |
+    | Bus lệch khỏi đường | 0% | 66% |
+
+    - Chỉ số gộp chọn Town15 chỉ vì "ego giữa làn" của Town10 đo ra thấp (10–40%). Số này đo sai ở nút giao (xem Giới hạn ở trên); ngược lại, tỉ lệ xe trên đường của Town10 cao hơn hẳn (88 so với 69).
+    - Xe lún hoặc lơ lửng có lẽ là các xe nằm ngoài đường trên sườn đất: chỗ đó đất cao hơn mặt đường quá 2 m nên tia dò không gặp. Chưa kiểm tra từng xe.
+    - Kết luận: trước khi chạy lại batch, phải chọn town theo tỉ lệ xe trên đường, không theo chỉ số gộp.
+  - **Muốn dùng phải làm thêm:** chạy lại batch với map của từng scene (khoảng 4.5 giờ), rồi detect và evaluate.
 
 ### 2.2 Kích thước asset lệch nhãn thật (walker, barrier, cone, proxy)
 - **Hiện trạng:**

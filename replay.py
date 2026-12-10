@@ -182,6 +182,19 @@ def snap_track(world, track, height, anchor_loc, anchor_yaw):
     return out, dzs
 
 
+def follow_road(wmap, track, anchor_loc, anchor_yaw):
+    """Lift each pose by the road height under it relative to the anchor: hilly towns (Town12) climb metres over a
+    scene, and a z held at the anchor puts the ego cameras under the road. ~0 on flat maps.
+    shortcut: z only, no pitch from the slope; enough below ~5% grades."""
+    out, dz = [], 0.0
+    for f in track:  # time-ordered: the last dz keeps get_waypoint on this road, not an overpass
+        w = cv.local_to_world(cv.S @ np.asarray(f[1], float), (0, 0, 0), anchor_loc, anchor_yaw)[0]
+        wp = wmap.get_waypoint(carla.Location(float(w[0]), float(w[1]), float(w[2] + dz)))
+        dz = wp.transform.location.z - float(anchor_loc[2]) if wp else dz
+        out.append((f[0], np.asarray(f[1], float) + [0.0, 0.0, dz], *f[2:]))
+    return out
+
+
 def ground_gap(world, center, height):
     """Box bottom minus the first ground surface under the box center (m). None if no ground."""
     top = carla.Location(center.x, center.y, center.z + height)
@@ -273,6 +286,8 @@ def main():
     ap.add_argument("--anchor-mode", choices=("objects", "ego"), default="objects",
                     help="objects: best lane fit for the ego path and the vehicles; ego (baseline): best spawn point for the ego path")
     ap.add_argument("--anchor", type=int, help="force this spawn point index (implies --anchor-mode ego)")
+    ap.add_argument("--map", help="town to load first (e.g. Town12; anchor_search.py); default: the server's current map")
+    ap.add_argument("--anchor-pose", help="JSON [x, y, z, yaw]: use this anchor (from anchor_search.json) instead of searching")
     ap.add_argument("--map-mode", choices=("town", "osm"), default="town",
                     help="town (baseline): the server's current map; osm: build the real roads from OpenStreetMap "
                          "(replaces the server's world; needs internet the first time per scene)")
@@ -325,6 +340,10 @@ def main():
     client = carla.Client(a.host, a.port)
     client.set_timeout(30)
     world = client.get_world()
+    if a.map and not world.get_map().name.endswith("/" + a.map):
+        client.set_timeout(600)
+        world = client.load_world(a.map)
+        client.set_timeout(30)
     if a.map_mode == "osm":
         world, osm_yaw = osm_world(client, nusc, scene_token, out_dir)
     wmap, lib = world.get_map(), world.get_blueprint_library()
@@ -335,10 +354,24 @@ def main():
         anchor_mode = "osm"
         anchor_loc, anchor_yaw, _, osm_shift = osm_anchor(wmap, ego_xy, veh_xy, osm_yaw)
         print(f"osm anchor: moved {osm_shift:.1f} m and {anchor_yaw - osm_yaw:+.0f} deg from the geolocated ego0")
+    elif a.anchor_pose:
+        anchor_mode = "given"
+        *anchor_loc, anchor_yaw = json.loads(a.anchor_pose)
+        anchor_loc = np.array(anchor_loc, float)
     elif anchor_mode == "ego":
         anchor_idx, anchor_loc, anchor_yaw = spawn_anchor(wmap, ego_xy, a.anchor)
     else:
         anchor_loc, anchor_yaw, _ = object_anchor(wmap, ego_xy, veh_xy)
+    # large maps (Town12, 15) stream tiles around the spectator (there is no hero vehicle): bring it to the
+    # scene and wait until the ground is there, or ground_snap's ray casts find nothing
+    world.get_spectator().set_transform(carla.Transform(carla.Location(*map(float, anchor_loc[:2]), float(anchor_loc[2]) + 50)))
+    for _ in range(120):
+        if ground_z_below(world, float(anchor_loc[0]), float(anchor_loc[1]), float(anchor_loc[2]) + 20) is not None:
+            break
+        world.wait_for_tick()
+    ego_raw = follow_road(wmap, ego_raw, anchor_loc, anchor_yaw)
+    ego = ego_box_track(ego_raw)
+    tracks = {k: follow_road(wmap, tr, anchor_loc, anchor_yaw) for k, tr in tracks.items()}
     ego_on, veh_on = lane_share(wmap, ego_xy, anchor_loc, anchor_yaw), lane_share(wmap, veh_xy, anchor_loc, anchor_yaw)
     print(f"anchor ({anchor_mode}): {np.round(anchor_loc, 1).tolist()} yaw {anchor_yaw:.0f} on {wmap.name}"
           f"{'' if anchor_idx is None else f', spawn point {anchor_idx}'}; on driving lanes: ego path {100 * ego_on:.0f}%, "
