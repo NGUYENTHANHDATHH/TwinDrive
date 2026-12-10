@@ -85,3 +85,22 @@ def test_plan_label_pass_first_and_day_only():
     assert [v[0] for v in day] == ["nuscenes-none-clear", "nuscenes-none-rain", "nuscenes-none-night"]
     assert day[0][1] is None and day[1][1] == "nuscenes-none-clear"
     assert len(export.plan(cfg, night=True)) == 2
+
+
+def test_run_skips_weather_pass_of_failed_label_pass_and_survives_failed_restart(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    import pytest
+    nus = pytest.importorskip("nuscenes.nuscenes")
+    monkeypatch.setattr(nus, "NuScenes", lambda **kw: SimpleNamespace(scene=[{"name": "scene-1", "description": "day"}]))
+    (tmp_path / "v.yaml").write_text(
+        "catalog: c.json\nscenes: [scene-1]\nweathers: {clear: {}, rain: {}}\nrigs: {nuscenes: {}}\n"
+        "hazards: {none: null}\nruns: [{rig: nuscenes, hazard: none, weathers: [clear, rain]}]\n")
+    restarts, replays = [1, 0], []  # the first restart fails (server not up), the second works
+    monkeypatch.setattr(export.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=restarts.pop(0)))
+    monkeypatch.setattr(export.subprocess, "call", lambda cmd, **k: replays.append(cmd[cmd.index("--variant") + 1]) or 1)
+    export.run(SimpleNamespace(variants=str(tmp_path / "v.yaml"), out=str(tmp_path / "out"), dataroot="d",
+                               version="v1.0-mini", scenes=None, restart="restart.sh"))
+    assert replays == ["nuscenes-none-clear"]  # attempt 1 lost to the failed restart, attempt 2 ran and failed
+    assert "label pass nuscenes-none-clear failed" in capsys.readouterr().out
+    assert not (tmp_path / "out" / "scene-1" / "nuscenes-none-rain").exists()

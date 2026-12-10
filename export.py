@@ -17,7 +17,8 @@ kept or the LiDAR has a point in its box; otherwise reason no_pixels_no_points (
 Visibility: points on the rendered box surface projected into the camera; a point counts as seen when its pixel
 belongs to the object or the depth image is farther than the point (a box corner in empty air is seen).
 
-  python export.py run --dataroot ... --variants variants.yaml --out out/p5 [--restart "sh restart_carla.sh"]
+  python export.py run --dataroot ... --variants variants.yaml --out out/p5 [--restart /workspace/restart_carla.sh]
+  (scripts/restart_carla.sh; a weather pass runs only once its label pass has a summary.json)
   python export.py manifest --dataroot ... --out out/p5     -> out/p5/manifest.json + manifest.md
 A run = one replay pass. A label pass renders the full rig and writes labels.json; its weather variants
 render RGB only (same actors, same rig) and point to it with {"labels_from": variant}.
@@ -194,11 +195,17 @@ def run(a):
             if os.path.exists(os.path.join(d, "summary.json")):
                 print(f"skip {scene} {variant}", flush=True)
                 continue
+            if label_from and not os.path.exists(os.path.join(a.out, scene, label_from, "summary.json")):
+                print(f"skip {scene} {variant}: label pass {label_from} failed", flush=True)  # no labels to point to
+                continue
             os.makedirs(d, exist_ok=True)
             for attempt in range(2):
                 if a.restart and (not restarted or attempt):
-                    subprocess.run(a.restart, shell=True, check=True)
                     restarted = True
+                    if subprocess.run(a.restart, shell=True).returncode:  # server down: count as a failed attempt
+                        code = -1
+                        print(f"{scene} {variant} restart failed", flush=True)
+                        continue
                 with open(os.path.join(d, "replay.log"), "w") as log:
                     code = subprocess.call(replay_cmd(a, cfg, scene, variant, label_from, rig_name, hazard, weather),
                                            stdout=log, stderr=subprocess.STDOUT)

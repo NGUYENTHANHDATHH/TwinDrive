@@ -103,27 +103,20 @@ cd /tmp && /workspace/venv/bin/python -c "import carla, importlib.metadata as m;
 
 ### 5.5. Script `setup_pod.sh`
 
-Script giống của SET_UP.md, chỉ khác một dòng chú thích. Chạy lại sau mỗi lần restart Pod:
+Các script của Pod nằm trong [scripts/](scripts/). Copy sang `/workspace` (Volume Disk, còn lại sau khi restart) rồi chạy. Chạy lại `setup_pod.sh` sau mỗi lần restart Pod:
 
 ```bash
-cat > /workspace/setup_pod.sh <<'EOF'
-#!/bin/sh
-# Re-run after every pod restart: container disk (/etc, apt, users) resets.
-set -e
-apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libvulkan1 vulkan-tools xdg-user-dirs ffmpeg
-# Headless pod: NVIDIA's GLX Vulkan ICD fails without X; the EGL one works.
-sed 's/libGLX_nvidia.so.0/libEGL_nvidia.so.0/' /etc/vulkan/icd.d/nvidia_icd.json > /workspace/nvidia_egl_icd.json
-echo 'export VK_ICD_FILENAMES=/workspace/nvidia_egl_icd.json' > /etc/profile.d/vulkan.sh
-grep -q venv/bin/activate /root/.bashrc || echo '. /workspace/venv/bin/activate' >> /root/.bashrc
-id carla >/dev/null 2>&1 || useradd -m carla   # Unreal refuses to run as root
-chown -R carla /workspace/carla
-echo 'setup ok'
-EOF
-chmod +x /workspace/setup_pod.sh
+cp /workspace/TwinDrive/scripts/*.sh /workspace/ && chmod +x /workspace/*.sh
 /workspace/setup_pod.sh
 ```
 
-Cách trỏ Vulkan sang EGL đã kiểm chứng với UE4. ⚠ Với UE5 chưa thử: nếu log báo lỗi Vulkan, thử bật mà không có `VK_ICD_FILENAMES`.
+| Script | Việc |
+| --- | --- |
+| `setup_pod.sh` | apt (Vulkan, ffmpeg), trỏ Vulkan sang ICD EGL, user `carla`, tự bật venv |
+| `restart_carla.sh` | Tắt server cũ, bật CARLA 1.0 bằng user `carla`, **chờ tới khi client kết nối được** (tối đa 10 phút; exit 1 nếu không lên). `export.py --restart` dùng script này |
+| `setup_mmdet3d.sh` | venv riêng `/workspace/venv_mmdet3d` cho `detect.py` (Phase 6) và checkpoint PointPillars. Chạy một lần, khoảng 15 phút |
+
+Cách trỏ Vulkan sang EGL đã kiểm chứng với UE5 (Pod RTX 3090, 10/12/2026).
 
 ### 5.6. Kiểm tra GPU và unit test
 
@@ -141,6 +134,8 @@ Các test này không cần server CARLA, nên phải pass như trên 0.9.16.
 Như SET_UP.md. Đặt tên host khác để không lẫn với Pod cũ, ví dụ `Host twindrive-carla1`.
 
 ## Bước 8. Chạy server CARLA 1.0
+
+Cách nhanh: `/workspace/restart_carla.sh` (bật rồi chờ tới khi server trả lời, khoảng 30 giây khi shader đã biên dịch). Làm tay:
 
 ```bash
 su carla -c 'cd /workspace/carla && VK_ICD_FILENAMES=/workspace/nvidia_egl_icd.json nohup ./CarlaUnreal.sh -RenderOffScreen -nosound -quality-level=Epic > /tmp/carla.log 2>&1 &'

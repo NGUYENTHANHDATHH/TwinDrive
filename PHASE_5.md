@@ -17,7 +17,8 @@ python export.py manifest --dataroot /workspace/data/nuscenes --out out/p5v2
 - Chạy lại đúng lệnh `run` sẽ bỏ qua các biến thể đã có `summary.json`, nên có thể dừng giữa chừng rồi chạy tiếp. `summary.json` được ghi cuối cùng, vì vậy biến thể bị lỗi giữa chừng sẽ được chạy lại.
 - Một biến thể lỗi (exit khác 0) được bật lại server và chạy thêm một lần.
 - `--scenes scene-0061 ...` để chạy một phần.
-- `restart_carla.sh` và `setup_pod.sh` nằm ở `/workspace` trên Pod, không nằm trong repo (xem [SET_UP_CARLA1.md](SET_UP_CARLA1.md), Bước 5.5 và Bước 8).
+- `restart_carla.sh` và `setup_pod.sh` nằm trong [scripts/](scripts/), copy sang `/workspace` theo [SET_UP_CARLA1.md](SET_UP_CARLA1.md) Bước 5.5. Nếu `restart_carla.sh` không bật được server, biến thể đó tính là một lần thử lỗi, batch chạy tiếp.
+- Lượt thời tiết chỉ chạy khi lượt nhãn của nó đã xong. Lượt nhãn lỗi cả hai lần thì các lượt thời tiết đi kèm bị bỏ qua (log ghi `label pass ... failed`); chạy lại lệnh `run` sẽ thử lại cả nhóm.
 
 Output: `out/p5v2/<scene>/<rig>-<hazard>-<weather>/` chứa `sensors/t<time>/` (ảnh, depth, instance, LiDAR, radar), `labels.json`, `summary.json`, `replay.log`.
 
@@ -55,7 +56,8 @@ Mỗi run là một cặp (rig, hazard) đi với một danh sách thời tiết
 | Người đi bộ bị teleport nên đứng yên, không có animation | Gửi thêm `WalkerControl` theo vận tốc của quỹ đạo |
 | Nhiều người đi bộ cùng kích thước nên cùng một model | `pick_blueprint` chọn trong các blueprint vừa cỡ (lệch ≤ 0.1 m) theo hash của `instance_token` |
 | VRAM: một server chạy nhiều replay liên tiếp có thể bị Vulkan `Out Of Memory` trên card 24 GB | `--restart` bật lại server trước mỗi scene và trước lần chạy lại một biến thể lỗi |
-| ⚠ Hướng mặt trời `ego_front` giả định azimuth dùng chung yaw của world CARLA | Chưa kiểm chứng: phải xem ảnh glare |
+| Hướng mặt trời `ego_front`: giả định `sun_azimuth_angle` dùng chung yaw của world CARLA | **Đúng** (xem ảnh 10/12): ở t = 0, CAM_FRONT của scene-0553 và 0757 chói trắng sát chân trời, ảnh clear thì không. Mặt trời đứng yên theo hướng ego0, nên khi xe rẽ (scene-0061) chỗ chói chuyển sang camera bên / sau. Đây là chủ ý, không phải lỗi |
+| UE5 làm nhòe (motion blur) xe đang chạy, ví dụ CAM_BACK scene-0553 ở cả clear lẫn glare | Chưa xử lý. Có thể tắt motion blur của camera (thuộc tính `motion_blur_*` của blueprint camera) rồi chạy lại. Ghi vào QA |
 
 **Thời gian** (RTX 3090, mức Epic): lượt nhãn khoảng 4 phút, lượt chỉ RGB khoảng 1 phút, mỗi scene ban ngày khoảng 27 phút, cả batch khoảng 4.5 giờ.
 
@@ -91,14 +93,13 @@ Số đo từ `out/p5v2/manifest.md`. Cột "trước → sau" và "ghost" lấy
 1. Ghost rate theo scene, và ghost đến từ đâu (vật ở xa ngoài tầm LiDAR, hay vật bị nhà của Town 10 che).
 2. Số scene đặt được từng template nguy hiểm, và TTC lúc camera thấy lần đầu so với khoảng 1–3 s của PLAN.md.
 3. Mask không nhãn còn lại sau bản sửa (scene-0061 là 0.0).
-4. Ảnh glare: mặt trời có thật sự ở phía trước ego không.
-5. Survival theo camera ở biến thể `yaw10_up30` so với rig gốc.
+4. Survival theo camera ở biến thể `yaw10_up30` so với rig gốc.
 
 ### So với output của Phase 5 trong PLAN.md
 
 | Yêu cầu | Kết quả |
 | --- | --- |
-| Thời tiết: mưa, sương, đêm, chói nắng | Có, 5 kiểu (kể cả clear). ⏳ glare chưa kiểm tra bằng mắt |
+| Thời tiết: mưa, sương, đêm, chói nắng | Có, 5 kiểu (kể cả clear). Glare đã xem bằng mắt: chói đúng phía trước ego0 |
 | Góc nhìn / rig | Có, một offset (`yaw10_up30`) |
 | Tình huống nguy hiểm theo template mục 6 | Có `static` (xe, vật rơi) và `ped`. **Chưa có** template cắt đầu xe |
 | Tách lượt render (nhãn một lần, thời tiết chỉ RGB) | Có |
@@ -118,7 +119,7 @@ Số đo từ `out/p5v2/manifest.md`. Cột "trước → sau" và "ghost" lấy
 ## Việc tiếp theo
 
 1. Chờ batch xong, chạy `export.py manifest`, điền các ô ⏳.
-2. Xem ảnh glare và một vài ảnh mưa / sương / đêm.
+2. Xem một vài ảnh mưa / sương / đêm (glare đã xem). Quyết định có tắt motion blur rồi chạy lại các lượt RGB không.
 3. Tìm lý do `static_car` không đặt được ở scene-0061.
 4. Thay `out_phase5/` ở máy local bằng `out/p5v2`.
 5. Phase 6: scorecard, model 3D trên frame thật và frame dựng lại, robustness curve theo thời tiết.

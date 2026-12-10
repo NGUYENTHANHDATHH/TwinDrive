@@ -401,29 +401,29 @@ def main():
     original, original_weather = world.get_settings(), world.get_weather()
     settings = world.get_settings()
     settings.synchronous_mode, settings.fixed_delta_seconds = True, DT
-    world.apply_settings(settings)  # restored in `finally`, so a crash never leaves the shared server synchronous
-    if night:  # CARLA switches the street lights on by itself once the sun is below the horizon
-        weather = world.get_weather()
-        weather.sun_altitude_angle = -30.0
-        world.set_weather(weather)
-    if a.weather:
-        weather = world.get_weather()
-        for k, v in json.loads(a.weather).items():
-            if v == "ego_front":  # shortcut: assumes the sun azimuth shares CARLA's world yaw; check the glare images
-                v = float(anchor_yaw)
-            setattr(weather, k, v)
-        world.set_weather(weather)
+    world.apply_settings(settings)
     labels, label_meta = [], {}
     parked_layer = a.variant and a.map_mode == "town"
     map_vehicles = []
-    if parked_layer:  # Phase 5: Town 10's own parked cars are not in the real scene and would be unlabeled objects
-        world.unload_map_layer(carla.MapLayer.ParkedVehicles)
-        # CARLA 1.0 also places vehicles as static meshes outside that layer: hide them too
-        L = carla.CityObjectLabel
-        map_vehicles = [o.id for lab in (L.Car, L.Truck, L.Bus, L.Motorcycle, L.Bicycle)
-                        for o in world.get_environment_objects(lab)]
-        world.enable_environment_objects(map_vehicles, False)
-    try:
+    try:  # right after apply_settings: `finally` restores settings, weather and layers whatever fails below
+        if night:  # CARLA switches the street lights on by itself once the sun is below the horizon
+            weather = world.get_weather()
+            weather.sun_altitude_angle = -30.0
+            world.set_weather(weather)
+        if a.weather:
+            weather = world.get_weather()
+            for k, v in json.loads(a.weather).items():
+                if v == "ego_front":  # sun azimuth shares CARLA's world yaw: checked on the glare images (PHASE_5.md)
+                    v = float(anchor_yaw)
+                setattr(weather, k, v)
+            world.set_weather(weather)
+        if parked_layer:  # Phase 5: Town 10's own parked cars are not in the real scene and would be unlabeled objects
+            world.unload_map_layer(carla.MapLayer.ParkedVehicles)
+            # CARLA 1.0 also places vehicles as static meshes outside that layer: hide them too
+            L = carla.CityObjectLabel
+            map_vehicles = [o.id for lab in (L.Car, L.Truck, L.Bus, L.Motorcycle, L.Bicycle)
+                            for o in world.get_environment_objects(lab)]
+            world.enable_environment_objects(map_vehicles, False)
         for i, (key, bp, tr, cat, size) in enumerate(items):
             park = carla.Location(float(anchor_loc[0]) + (i % 25) * 20, float(anchor_loc[1]) + (i // 25) * 20, PARK_Z)
             actor = world.try_spawn_actor(lib.find(bp["id"]), carla.Transform(park))

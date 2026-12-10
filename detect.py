@@ -1,7 +1,7 @@
 """Phase 6: run a nuScenes-trained LiDAR detector (mmdet3d PointPillars) on the CARLA label passes and on the
 real nuScenes LiDAR of the same keyframes (detector consistency, PLAN.md group E).
 
-Runs in its own venv (mmdet3d 1.4, torch 2.1), not the CARLA one:
+Runs in its own venv (mmdet3d 1.4, torch 2.1; scripts/setup_mmdet3d.sh builds it), not the CARLA one:
   /workspace/venv_mmdet3d/bin/python detect.py --dataroot /workspace/data/nuscenes --out out/p5v2 \
       --config /workspace/checkpoints/pointpillars_hv_fpn_sbn-all_8xb4-2x_nus-3d.py \
       --checkpoint /workspace/checkpoints/hv_pointpillars_fpn_sbn-all_4x8_2x_nus-3d_20210826_104936-fca299c1.pth
