@@ -103,6 +103,27 @@ Quy ước: chỗ nào có ghi **chưa có nguồn** là suy luận của nhóm 
   - Thread [NVIDIA NuRec](https://forums.developer.nvidia.com/t/missing-map-xodr-opendrive-and-related-map-metadata-for-usdz-exported-scene-in-carla-nurec-pipeline/370611) cũng xác nhận chưa có công cụ làm sẵn.
   - [StyleVLA](https://arxiv.org/pdf/2603.09482) không sửa map mà **loại các frame lệch map**, ví dụ khi xe spawn ra ngoài đường.
 - **Hướng xử lý:** làm như StyleVLA. `replay.py` đã có `vehicles_on_driving_lane_pct`, chỉ cần đặt ngưỡng để loại hoặc gắn cờ frame.
+- **Đã làm, 2026-12-10:** [map_check.py](map_check.py) hỏi map CARLA xem tâm mỗi xe được replay rơi vào loại làn nào ở từng keyframe. Phép đặt anchor giống replay.py. Kết quả lưu ở `out/p5v2/map_check.md` và `map_check_map.json`.
+  - **Mức độ:** 40% box xe (3783/9392) nằm ngoài đường.
+    - 2254 box không trúng làn nào (nhà, cỏ), 1488 box trên vỉa hè, 41 box trên dải phân cách.
+    - Không box nào trúng làn Parking. Có vẻ Town10 không có loại làn này, nên xe đỗ của nuScenes rơi lên vỉa hè.
+    - Theo scene, tỉ lệ box xe nằm trên đường từ 36% (0916, bãi đỗ xe) đến 89% (0757).
+  - **Lọc theo tỉ lệ xe ngoài đường trong frame** (tính trên cùng các frame cho cả real và sim):
+
+  | Frame giữ lại | Số frame | Số scene | mAP real | mAP sim | Gap |
+  |---|---|---|---|---|---|
+  | tất cả | 404 | 10 | 0.409 | 0.265 | 0.144 |
+  | ≤ 50% xe ngoài đường | 320 | 9 | 0.400 | 0.277 | 0.123 |
+  | ≤ 25% xe ngoài đường | 160 | 8 | 0.422 | 0.324 | 0.098 |
+  | mọi xe trên đường | 5 | 2 | — | — | quá ít frame, bỏ qua |
+
+  - **Đọc kết quả:**
+    - Lọc càng chặt thì khoảng chênh càng nhỏ: từ 0.144 xuống 0.098 ở ngưỡng 25%.
+    - Phần thu hẹp chủ yếu đến từ các lớp xe. Ở ngưỡng 25%, AP sim / real của car là 0.778 / 0.667, của truck là 0.392 / 0.357.
+    - Barrier và cone vẫn lệch, vì lỗi ở đó là do asset (mục 2.2).
+    - Kết luận: map lệch giải thích khoảng 1/3 khoảng chênh.
+  - **Lưu ý:** lọc frame cũng làm đổi tập scene và số vật mỗi lớp. Ví dụ bus còn ít mẫu, và phần lớn scene-0916 bị loại. Vì vậy cần đọc như một xu hướng, chưa phải phép đo chính xác.
+  - **Lỗi đã gặp và đã sửa:** truy vấn `get_waypoint(lane_type=Any)` trả về một trong các làn chồng nhau, thường không phải làn Driving. Kết quả là tỉ lệ trên làn Driving thấp hơn số của replay 4–16 điểm phần trăm. Cách sửa là hỏi từng loại làn, Driving trước. Sau khi sửa, số khớp đúng với replay ở cả 10 scene.
 
 ### 2.2 Kích thước asset lệch nhãn thật (walker, barrier, cone, proxy)
 - **Hiện trạng:**
@@ -115,6 +136,27 @@ Quy ước: chỗ nào có ghi **chưa có nguồn** là suy luận của nhóm 
 - **Hướng xử lý:**
   - Lập một bảng: mỗi blueprint đang dùng, kích thước đo được so với kích thước nhãn nuScenes.
   - Dùng bảng đó để giải thích AP của barrier và cone trong PHASE_5.
+- **Đã làm, 2026-12-10:** [asset_sizes.py](asset_sizes.py), pass `nuscenes-none-clear` của 10 scene, kết quả ở `out/p5v2/asset_sizes.md`.
+  - **Cách đọc bảng:** kích thước tính bằng mét, là trung vị theo từng instance. "Lệch" là trung vị của |blueprint − nuScenes| theo từng cạnh.
+
+  | Lớp | Instance | Số blueprint dùng | nuScenes D × R × C | Blueprint D × R × C | Lệch D / R / C | AP real / sim |
+  |---|---|---|---|---|---|---|
+  | car | 390 | 10 | 4.59 × 1.97 × 1.65 | 4.55 × 1.92 × 1.60 | 0.10 / 0.09 / 0.08 | 0.738 / 0.705 |
+  | pedestrian | 226 | 32 | 0.75 × 0.64 × 1.76 | 0.85 × 0.56 × 1.85 | 0.07 / 0.08 / 0.10 | 0.603 / 0.707 |
+  | motorcycle | 20 | 4 | 2.07 × 0.68 × 1.47 | 2.04 × 0.80 × 1.59 | 0.13 / 0.22 / 0.15 | 0.180 / 0.097 |
+  | bicycle | 15 | 3 | 1.79 × 0.55 × 1.17 | 1.66 × 0.58 × 1.62 | 0.17 / 0.06 / **0.47** | 0.082 / 0.000 |
+  | truck | 28 | 2 | 5.77 × 2.28 × 2.22 | 6.36 × 2.35 × 2.43 | 0.82 / 0.29 / 0.43 | 0.329 / 0.237 |
+  | bus | 15 | 1 | 11.08 × 2.91 × 3.42 | 8.18 × 3.16 × 3.41 | **2.90** / 0.28 / 0.24 | 0.401 / 0.158 |
+  | traffic_cone | 107 | 2 | 0.44 × 0.42 × 0.76 | 0.45 × 0.40 × 1.18 | 0.06 / 0.05 / **0.42** | 0.367 / 0.160 |
+  | barrier | 95 | 1 | 2.07 × 0.65 × 1.08 | 1.21 × 0.38 × 1.07 | **0.86 / 0.27** / 0.06 | 0.571 / 0.054 |
+
+  - **Đọc kết quả:**
+    - Car và pedestrian có kích thước khớp (lệch ≤ 0.1 m) và có nhiều mẫu (10 và 32 blueprint). AP sim của hai lớp này bằng hoặc cao hơn real.
+    - Các lớp tụt mạnh đều có asset lệch. Barrier chỉ có 1 blueprint, ngắn hơn 42% và mỏng hơn một nửa. Bus chỉ có 1 blueprint, ngắn hơn 2.9 m. Cone cao hơn 55%. Bicycle cao hơn 0.47 m.
+    - Kết luận: khoảng chênh mAP theo lớp đi theo độ lệch kích thước asset. Nhãn không sai, vì box nhãn sim lấy đúng kích thước blueprint.
+  - **Giới hạn:**
+    - Mới so kích thước, chưa so hình dạng. Barrier CARLA trong ảnh là loại rào sọc đỏ trắng; chưa đối chiếu với dạng barrier trong nuScenes.
+    - Các lớp ít mẫu (bus 15, bicycle 15) có AP dao động lớn.
 
 ### 2.3 Ảnh bị nhòe khi actor dịch chuyển tức thời
 - **Hiện trạng:**
@@ -124,7 +166,11 @@ Quy ước: chỗ nào có ghi **chưa có nguồn** là suy luận của nhóm 
   - Unreal coi teleport là chuyển động nhanh nên làm nhòe.
   - Cách được báo cáo là tắt motion blur, áp cho mọi thứ ([UE forum 1](https://forums.unrealengine.com/t/setactorlocation-teleport-checkbox-should-also-have-option-to-disable-motion-blur-on-teleport/155910), [UE forum 2](https://forums.unrealengine.com/t/solved-visual-glitch-when-transforming-player-pawn-video/113417)).
   - Không tìm thấy nguồn nào riêng cho CARLA.
-- **Hướng xử lý:** render thử 1 khung với `enable_postprocess_effects=False`, so với ảnh hiện tại, rồi quyết định. Thử mất vài phút.
+- **Đã thử, 2026-12-10:**
+  - **Cách thử:** replay 6 s đầu scene-0061, 6 camera, 78 ảnh. Chạy hai lần, chỉ khác dòng `enable_postprocess_effects=False`.
+  - **Kết quả:** tắt hậu kỳ làm mất luôn auto exposure, tone mapping và bóng đổ. Ảnh tối hơn hẳn (độ sáng trung bình 49 so với 115), trời cháy trắng, texture có nhiễu lấm tấm. Độ nét Laplacian tăng 7 lần là do nhiễu đó, không phải ảnh nét hơn.
+  - **Quyết định:** giữ nguyên hậu kỳ, không chạy lại lượt RGB nào. Ảnh hiện tại không thấy nhòe rõ trên người hay xe (khung t=2.5 s, CAM_FRONT và CAM_BACK).
+  - **Chưa thử:** tắt riêng motion blur bằng console variable của UE (`r.MotionBlurQuality 0`). Có thể truyền lúc khởi động server qua `-ExecCmds`, nhưng chưa kiểm tra CARLA 1.0 có nhận cờ này không.
 
 ### 2.4 Chưa có template nguy hiểm kiểu cut-in
 - **Hiện trạng:** đang có `static_car`, `debris` và `ped_dart`, chưa có xe cắt ngang làn.
