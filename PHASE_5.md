@@ -1,7 +1,7 @@
 # Phase 5: Biến thể, tình huống nguy hiểm, nhãn (tóm tắt để làm tiếp)
 
 Phase 5 trong [PLAN.md](PLAN.md): từ mỗi scene nuScenes, sinh nhiều biến thể (thời tiết, góc camera, tình huống nguy hiểm) và nhãn theo từng frame, kèm manifest cho metric nhóm C và D.
-**Trạng thái (10/12/2026):** code xong (commit `c3e5609`, `d18fe9c`). Đang chạy batch đủ 10 scene mini vào `out/p5v2` trên Pod RTX 3090 (CARLA 1.0). Các ô ⏳ sẽ điền khi batch xong.
+**Trạng thái (10/12/2026):** batch đủ 10 scene mini đã xong vào `out/p5v2` trên Pod RTX 3090 (CARLA 1.0): 104/104 biến thể, không lỗi. Manifest: `out/p5v2/manifest.json` / `.md`.
 Định dạng nhãn và các ngưỡng: [docs/label_spec.md](docs/label_spec.md).
 
 ## Cách chạy
@@ -67,16 +67,26 @@ Số đo từ `out/p5v2/manifest.md`. Cột "trước → sau" và "ghost" lấy
 
 | Scene | Biến thể | Frame có nhãn | Nhãn trước → sau | Ghost | Mask không nhãn / frame | static_car | ped_dart | debris |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0061 | 11 | ⏳ | 4600 → 3735 | 0.188 | 0.0 | **không đặt được** | ⏳ | ⏳ |
-| 0103 | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
-| 0553 | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
-| 0655 | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
-| 0757 | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
-| 0796 | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
-| 0916 | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
-| 1077 | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
-| 1094 | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
-| 1100 | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ | ⏳ |
+| 0061 | 11 | 195 | 4600 → 3735 | 0.188 | 0.0 | không đặt được | 6.0 s, 2.45 | 4.0 s, 3.5 |
+| 0103 | 11 | 200 | 2035 → 1877 | 0.078 | 0.0 | 18.0 s, 7.6 | 4.5 s, 2.5 | 4.0 s, 3.0 |
+| 0553 | 11 | 205 | 1909 → 1628 | 0.147 | 0.0 | không đặt được | không đặt được | không đặt được |
+| 0655 | 11 | 205 | 2274 → 1909 | 0.161 | 0.0 | 4.0 s, 4.0 | 6.0 s, 2.7 | 4.0 s, 2.95 |
+| 0757 | 11 | 205 | 563 → 538 | 0.044 | 0.0 | không đặt được | không đặt được | không đặt được |
+| 0796 | 11 | 200 | 716 → 532 | 0.257 | 0.0 | 4.0 s, 4.0 | 4.0 s, 1.9 | 4.0 s, 1.9 |
+| 0916 | 11 | 205 | 2406 → 1794 | 0.254 | 0.0 | 4.0 s, 4.0 | 14.5 s, 4.6 | 4.0 s, 4.0 |
+| 1077 | 9 | 205 | 898 → 736 | 0.18 | 0.0 | không đặt được | 12.0 s, 1.55 | 16.0 s, 1.05 |
+| 1094 | 9 | 200 | 1751 → 1556 | 0.111 | 0.0 | không đặt được | 9.5 s, 2.5 | 11.5 s, 5.0 |
+| 1100 | 9 | 200 | 956 → 902 | 0.056 | 0.0 | không đặt được | không đặt được | không đặt được |
+
+Tổng: 104 biến thể, 50 lượt nhãn, 2020 frame có nhãn, không lượt nào lỗi. 1077, 1094, 1100 là scene đêm nên không có biến thể `night` và `glare` (9 thay vì 11).
+Hazard đặt được: static_car 5/10, ped_dart 7/10, debris 7/10.
+
+Ba scene 0553, 0757, 1100 không đặt được template nào. Lý do: xe ego gần như đứng yên trong khoảng được thử (t_hit ≥ 4 s), mà `hazards.select` bỏ qua mọi t_hit có tốc độ ego dưới 4 m/s (static) hoặc 3 m/s (ped). Xe đứng yên thì không có hướng va chạm, nên TTC không có nghĩa. Đây là hành vi đúng.
+- **0553** (*wait at intersection*): v max 0.0 m/s.
+- **1100** (*peds cross crosswalk*): v max 0.7 m/s.
+- **0757** (*arrive at busy intersection*): ego chạy 5 m/s rồi giảm dần, 3.46 m/s lúc 4.0 s và 3.10 m/s lúc 4.5 s.
+  - static: không có t_hit nào đủ 4 m/s.
+  - ped: có 2 t_hit đủ tốc độ, nhưng cả hai bị loại ở bước kiểm tra làn đường hoặc va chạm với box có nhãn. Code không ghi lại bước nào loại.
 
 Ô hazard ghi `t_hit`, TTC lúc camera thấy lần đầu, hoặc "không đặt được".
 
@@ -105,7 +115,7 @@ Số đo từ `out/p5v2/manifest.md`. Cột "trước → sau" và "ghost" lấy
 | Tách lượt render (nhãn một lần, thời tiết chỉ RGB) | Có |
 | Nhãn mỗi frame theo label spec | Có |
 | Lọc tự động, `occlusion_filter` | Có |
-| `manifest.json`: số biến thể, nhãn trước / sau lọc, lý do loại | ⏳ chờ batch |
+| `manifest.json`: số biến thể, nhãn trước / sau lọc, lý do loại | Có |
 
 ## Chưa làm
 
@@ -118,8 +128,8 @@ Số đo từ `out/p5v2/manifest.md`. Cột "trước → sau" và "ghost" lấy
 
 ## Việc tiếp theo
 
-1. Chờ batch xong, chạy `export.py manifest`, điền các ô ⏳.
-2. Xem một vài ảnh mưa / sương / đêm (glare đã xem). Quyết định có tắt motion blur rồi chạy lại các lượt RGB không.
+1. ~~Chờ batch xong, chạy `export.py manifest`, điền các ô ⏳.~~ Xong 10/12. 0553, 0757, 1100 không đặt được hazard vì ego gần như đứng yên (xem bảng trên).
+2. Xem một vài ảnh mưa / sương / đêm (glare đã xem). Motion blur: **giữ nguyên**. Lý do: `enable_postprocess_effects=False` tắt luôn exposure, tone mapping và bóng đổ, làm ảnh hỏng (PLAN_v2.md 2.3).
 3. Tìm lý do `static_car` không đặt được ở scene-0061.
 4. Thay `out_phase5/` ở máy local bằng `out/p5v2`.
 5. Phase 6: scorecard, model 3D trên frame thật và frame dựng lại, robustness curve theo thời tiết.
