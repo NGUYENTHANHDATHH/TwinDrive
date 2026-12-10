@@ -26,8 +26,14 @@ def test_beam_drops_and_seed():
     a = rc.corrupt(p, "beam_missing:moderate", np.random.default_rng(1))
     b = rc.corrupt(p, "beam_missing:moderate", np.random.default_rng(1))
     assert np.array_equal(a, b) and len(set(p[:, 4]) - set(a[:, 4])) >= 8  # 16 draws with replacement
-    c = rc.corrupt(p, "cross_sensor:light", np.random.default_rng(1))
-    assert len(c) == len(p) * 24 // 32 // 2 and not np.isin(c[:, 4], np.arange(1, 32, 4)).any()
+    # cloud() is stored firing by firing like a real scan: the script's literal form must give the same points
+    for level, n in rc.SEVERITY["cross_sensor"].items():
+        drop = {8: np.arange(1, 32, 4), 16: np.arange(1, 32, 2), 24: np.arange(1, 32, 1.33).astype(int)}[n]
+        literal = p[~np.isin(p[:, 4].astype(int), drop)][::2]
+        assert np.array_equal(rc.corrupt(p, f"cross_sensor:{level}", None), literal)
+        # and stored ring by ring (CARLA) the result is the same set
+        by_ring = p[np.argsort(p[:, 4], kind="stable")]
+        assert len(rc.corrupt(by_ring, f"cross_sensor:{level}", None)) == len(literal)
 
 
 def test_motion_blur_moves_points_only():

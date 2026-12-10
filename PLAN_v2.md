@@ -30,6 +30,26 @@ Quy ước: chỗ nào có ghi **chưa có nguồn** là suy luận của nhóm 
   - **(a)** Dùng fog/snow LiDAR của Robo3D làm "thời tiết" cho nhánh LiDAR. Chạy offline trên `LIDAR_TOP.npy` sẵn có, không cần CARLA.
   - **(b)** Thêm một detector camera để các pass RGB có ý nghĩa.
   - Với hạn 14/12, nên làm **(a)**.
+- **Kết quả thử (a), 2026-12-10:**
+  - **Phạm vi:** scene-0061 + scene-0103, pass `nuscenes-none-clear`, 79 keyframe. Chạy `detect.py --corrupt` ([robo3d_c.py](robo3d_c.py)). Bảng mAP lưu ở `out/p5v2/robo3d_2scenes/` trên pod.
+  - **Cách đọc bảng:** "giữ lại" = mAP khi có nhiễu / mAP sạch. mAP sạch của real là 0.426, của sim là 0.345.
+
+  | Nhiễu | nhẹ: real / sim | vừa: real / sim | nặng: real / sim |
+  |---|---|---|---|
+  | fog | 0.81 / 0.90 | 0.56 / 0.52 | 0.07 / 0.03 |
+  | motion_blur | 0.93 / 0.90 | 0.86 / 0.85 | 0.86 / 0.89 |
+  | beam_missing | 0.75 / 0.78 | 0.58 / 0.55 | 0.37 / 0.37 |
+  | cross_sensor | 0.45 / 0.43 | 0.20 / 0.28 | 0.01 / 0.01 |
+
+  - **Tổng quát:** trung bình 12 ô, real giữ lại 0.54 và sim cũng 0.54. Lệch lớn nhất giữa sim và real ở một ô là 0.09 (fog nhẹ). Ở cả hai bên, thứ tự từ nhiễu ít hại đến nhiễu nhiều hại là như nhau: motion_blur, rồi beam_missing, rồi fog và cross_sensor.
+  - **Fog:** ở cùng mức sương, sim bị dời điểm nhiều hơn real khoảng 1.4 lần. Dù vậy, mAP giữ lại vẫn gần nhau.
+  - **Hai lỗi đã gặp và đã sửa:**
+    - `[::2]` của cross_sensor phụ thuộc vào thứ tự điểm. Real lưu điểm theo lần bắn, CARLA lưu theo ring, nên cùng một dòng code cho hai kiểu hình học khác nhau. Cách sửa là chọn ring trực tiếp, cho kết quả giống hệt code gốc trên real.
+    - Intensity của CARLA có trung vị khoảng 248, real khoảng 9. Thang này không ảnh hưởng fog, vì trong công thức của Robo3D nó tự triệt tiêu.
+  - **Giới hạn:**
+    - Mới chạy 2 scene, nên AP từng lớp còn nhiễu. Ví dụ barrier của sim chỉ 0.125 do asset.
+    - Mới có 4 trên 8 loại nhiễu của Robo3D.
+    - Cần chạy đủ 10 scene sau khi batch xong.
 
 ### 1.2 LiDAR của CARLA "sạch" hơn LiDAR thật, nên sim dễ hơn real
 - **Hiện trạng:**

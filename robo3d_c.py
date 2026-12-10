@@ -67,8 +67,12 @@ def beam_missing(p, n, rng):
 
 
 def cross_sensor(p, n, rng):
+    """The script drops beams, then keeps every 2nd point. A real nuScenes scan is stored firing by firing (rings
+    0..31 each), so that keeps every 2nd remaining ring; CARLA stores ring by ring, where [::2] would thin each
+    ring instead. Picking the rings directly gives the real-scan result for both."""
     drop = {8: np.arange(1, 32, 4), 16: np.arange(1, 32, 2), 24: np.arange(1, 32, 1.33).astype(int)}[n]
-    return p[~np.isin(p[:, 4].astype(int), drop)][::2]
+    keep = [r for r in range(32) if r not in drop][::2]
+    return p[np.isin(p[:, 4].astype(int), keep)]
 
 
 def corrupt(p, spec, rng):
