@@ -1,8 +1,8 @@
-"""Build blueprints.json (input of convert.py) from a running CARLA server.
+"""Build blueprints_carla1.json (input of convert.py) from a running CARLA server.
 
 Bounding boxes only exist on spawned actors, so each blueprint is spawned once high above
 the map, measured, and destroyed. Needs CARLA; not covered by the unit tests.
-Usage: python dump_blueprints.py --out blueprints.json
+Usage: python dump_blueprints.py --out blueprints_carla1.json
 """
 import argparse
 import json
@@ -21,7 +21,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="localhost")
     ap.add_argument("--port", type=int, default=2000)
-    ap.add_argument("--out", default="blueprints.json")
+    ap.add_argument("--out", default="blueprints_carla1.json")
     a = ap.parse_args()
 
     client = carla.Client(a.host, a.port)

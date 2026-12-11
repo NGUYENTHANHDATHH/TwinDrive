@@ -51,7 +51,7 @@ def test_split_then_merge(tmp_path):
     for r in rows:
         (qadir / r["image"]).write_bytes(b"x")
     qa.write_rows(qadir / "checklist.csv", rows, cols)
-    a = SimpleNamespace(out=str(tmp_path), names="A,B,C,D")
+    a = SimpleNamespace(out=str(tmp_path), names="A,B,C,D", split=None)
     qa.split(a)
     ids = {"chinh": [], "lan2": []}
     for name in "ABCD":

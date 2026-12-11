@@ -380,7 +380,7 @@ def main():
     ap.add_argument("--dataroot", required=True)
     ap.add_argument("--version", default="v1.0-mini")
     ap.add_argument("--scene", required=True, help="scene name, e.g. scene-0061")
-    ap.add_argument("--catalog", required=True, help="blueprints.json from dump_blueprints.py")
+    ap.add_argument("--catalog", required=True, help="blueprints_carla1.json from dump_blueprints.py")
     ap.add_argument("--no-match-size", action="store_true", help="baseline: default blueprint per group")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()

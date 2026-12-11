@@ -129,7 +129,7 @@ Ba scene 0553, 0757, 1100 không đặt được template nào. Lý do: xe ego g
 ## Việc tiếp theo
 
 1. ~~Chờ batch xong, chạy `export.py manifest`, điền các ô ⏳.~~ Xong 10/12. 0553, 0757, 1100 không đặt được hazard vì ego gần như đứng yên (xem bảng trên).
-2. Xem một vài ảnh mưa / sương / đêm (glare đã xem). Motion blur: **giữ nguyên**. Lý do: `enable_postprocess_effects=False` tắt luôn exposure, tone mapping và bóng đổ, làm ảnh hỏng (PLAN_v2.md 2.3).
+2. Xem một vài ảnh mưa / sương / đêm (glare đã xem). Motion blur: **giữ nguyên**. Lý do: `enable_postprocess_effects=False` tắt luôn exposure, tone mapping và bóng đổ, làm ảnh hỏng (PLAN.md phần 2, mục 2.3).
 3. Tìm lý do `static_car` không đặt được ở scene-0061.
 4. Thay `out_phase5/` ở máy local bằng `out/p5v2`.
 5. Phase 6: scorecard, model 3D trên frame thật và frame dựng lại, robustness curve theo thời tiết.

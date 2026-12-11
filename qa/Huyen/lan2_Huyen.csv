@@ -1,0 +1,10 @@
+﻿id,scene,variant,t,image,labels_kept,review2,reviewer,box_off,missing,wrong_class,floating,penetration,implausible,not_visible,weather,hazard,note
+005,scene-0061,nuscenes-none-glare,16.05,sheets/005.jpg,97,1,Huyen,,,,,,,,1,,Toàn cảnh: biến thể glare nhưng không thấy mặt trời thấp/chói trực tiếp rõ ở các camera.
+053,scene-0553,nuscenes-none-night,7.399,sheets/053.jpg,41,1,Huyen,,,,,,,,,,
+065,scene-0553,nuscenes-static_car-clear,13.848,sheets/065.jpg,41,1,Huyen,,,,,,,,,,
+081,scene-0655,nuscenes-none-glare,14.302,sheets/081.jpg,51,1,Huyen,,,,,,,,,,
+097,scene-0757,nuscenes-none-clear,0.0,sheets/097.jpg,10,1,Huyen,,,,,,,1,,,CAM_BACK: hai box trafficcone không có cọc tiêu nhìn thấy bên trong.
+145,scene-0916,nuscenes-none-glare,8.9,sheets/145.jpg,55,1,Huyen,,,,,,,,,,
+201,scene-1094,nuscenes-static_car-rain,3.502,sheets/201.jpg,52,1,Huyen,,,,,1,,,,,CAM_FRONT: box 3D car rất lớn chồng xuyên qua nhiều box xe khác; đánh dấu penetration.
+205,scene-1094,yaw10_up30-none-clear,10.951,sheets/205.jpg,40,1,Huyen,,,,,,,,,,
+217,scene-1100,yaw10_up30-none-clear,4.95,sheets/217.jpg,24,1,Huyen,,,,,,,,,,

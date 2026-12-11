@@ -1,0 +1,77 @@
+{
+ "frames": 220,
+ "pass_rate": 0.341,
+ "errors": {
+  "box_off": 19,
+  "missing": 1,
+  "wrong_class": 0,
+  "floating": 14,
+  "penetration": 33,
+  "implausible": 91,
+  "not_visible": 56,
+  "weather": 37,
+  "hazard": 1
+ },
+ "by_variant": {
+  "nuscenes-debris-clear": {
+   "frames": 20,
+   "pass_rate": 0.35
+  },
+  "nuscenes-none-clear": {
+   "frames": 20,
+   "pass_rate": 0.25
+  },
+  "nuscenes-none-fog": {
+   "frames": 20,
+   "pass_rate": 0.05
+  },
+  "nuscenes-none-glare": {
+   "frames": 20,
+   "pass_rate": 0.35
+  },
+  "nuscenes-none-night": {
+   "frames": 20,
+   "pass_rate": 0.35
+  },
+  "nuscenes-none-rain": {
+   "frames": 20,
+   "pass_rate": 0.4
+  },
+  "nuscenes-ped_dart-clear": {
+   "frames": 20,
+   "pass_rate": 0.4
+  },
+  "nuscenes-ped_dart-rain": {
+   "frames": 20,
+   "pass_rate": 0.4
+  },
+  "nuscenes-static_car-clear": {
+   "frames": 20,
+   "pass_rate": 0.45
+  },
+  "nuscenes-static_car-rain": {
+   "frames": 20,
+   "pass_rate": 0.4
+  },
+  "yaw10_up30-none-clear": {
+   "frames": 20,
+   "pass_rate": 0.35
+  }
+ },
+ "agreement": {
+  "frames": 44,
+  "pass_agree": 0.432,
+  "pass_kappa": -0.244,
+  "per_check_agree": {
+   "box_off": 0.727,
+   "missing": 1.0,
+   "wrong_class": 1.0,
+   "floating": 0.909,
+   "penetration": 0.705,
+   "implausible": 0.432,
+   "not_visible": 0.591,
+   "weather": 0.705,
+   "hazard": 1.0
+  }
+ }
+}

@@ -7,7 +7,7 @@ with the annotation, plus two scene-fit checks: gap between box bottom and the C
 vehicles off the driving lanes.
 
 Usage (CARLA server running; switches it to synchronous mode while replaying, restored at the end):
-  python replay.py --dataroot /workspace/data/nuscenes --scene scene-0061 --catalog blueprints.json
+  python replay.py --dataroot /workspace/data/nuscenes --scene scene-0061 --catalog blueprints_carla1.json
 Outputs in out/replay/<scene>/: replay_errors.csv, summary.json, replay.mp4 (chase + top view).
 ground_snap (default; --no-ground-snap for the baseline) moves each box so its bottom sits on the
 CARLA ground: nuScenes boxes carry the real road height while the ego z is always 0 and the map is flat.

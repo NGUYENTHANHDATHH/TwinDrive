@@ -7,7 +7,7 @@ reviewers, then the QA pass rate and the agreement between two reviewers from th
       -> <out>/qa/qa_score.json
   python qa.py split --out out/p5v2 [--names A,B,C,D]
       -> <out>/qa/split/<name>/ (own sheets + chinh_<name>.csv, lan2_<name>.csv), one folder to send to each reviewer
-  python qa.py merge --out out/p5v2
+  python qa.py merge --out out/p5v2 [--split qa]
       -> <out>/qa/primary.csv, <out>/qa/second.csv from the filled files in split/, then the score
 
 Sample: every frame of every finished variant (weather passes included: their images differ, their labels are the
@@ -347,7 +347,7 @@ def split(a):
 
 def merge(a):
     qa = os.path.join(a.out, "qa")
-    root = os.path.join(qa, "split")
+    root = a.split or os.path.join(qa, "split")
     fields = list(read_rows(os.path.join(qa, "checklist.csv"))[0])
     paths = []
     for prefix, out_name in (("chinh", "primary.csv"), ("lan2", "second.csv")):
@@ -371,6 +371,7 @@ def main():
     ap.add_argument("--rate", type=float, default=0.05, help="share of all frames to review (PLAN.md: 5-10 %%)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--names", default="A,B,C,D", help="split: reviewer names, comma-separated")
+    ap.add_argument("--split", help="merge: folder of <name>/chinh_<name>.csv, lan2_<name>.csv (default <out>/qa/split)")
     ap.add_argument("--csv", help="score: the first reviewer's filled checklist")
     ap.add_argument("--second", help="score: the second reviewer's checklist (agreement on the shared rows)")
     a = ap.parse_args()

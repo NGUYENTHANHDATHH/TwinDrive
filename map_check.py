@@ -1,5 +1,5 @@
 """Phase 6: frames whose replayed vehicles land off the road on the CARLA map, and the detector mAP without them
-(PLAN_v2.md 2.1: StyleVLA drops frames with off-road spawns instead of fixing the map).
+(PLAN.md part 2, 2.1: StyleVLA drops frames with off-road spawns instead of fixing the map).
 
   python map_check.py --dataroot /workspace/data/nuscenes --out out/p5v2   (CARLA venv, server running)
   -> <out>/map_check.json: per scene and keyframe, the CARLA lane type under each replayed vehicle's center

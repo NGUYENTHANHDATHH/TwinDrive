@@ -1,4 +1,4 @@
-"""Map experiment (PLAN_v2.md 2.1, option B): which CARLA town and which anchor score keep a scene on the road.
+"""Map experiment (PLAN.md part 2, 2.1, option B): which CARLA town and which anchor score keep a scene on the road.
 Offline: the maps are built client-side from OpenDRIVE (carla.Map(name, xodr)), no world is loaded or rendered.
 
   python anchor_search.py --dataroot /workspace/data/nuscenes --xodr /workspace/xodr/*.xodr --out out/anchor_search

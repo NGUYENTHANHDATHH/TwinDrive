@@ -1,0 +1,11 @@
+﻿id,scene,variant,t,image,labels_kept,review2,reviewer,box_off,missing,wrong_class,floating,penetration,implausible,not_visible,weather,hazard,note
+000,scene-0061,nuscenes-debris-clear,10.05,sheets/000.jpg,120,1,Oanh,1,,,,,1,,,,"CAM_BACK_RIGHT: hộp trafficcone cạnh cụm rào chắn rộng gấp khoảng 5 lần cọc tiêu mảnh bên trong; CAM_FRONT: hộp trafficcone cao giữa đường cũng rộng hơn hẳn cọc tiêu; CAM_BACK_LEFT: xe tải (truck) ở mép trái nằm trên vỉa hè, phía sau hàng cọc chắn, sát hàng cột tòa nhà"
+016,scene-0061,nuscenes-static_car-clear,15.55,sheets/016.jpg,99,1,Oanh,1,,,,,1,,,,CAM_FRONT_RIGHT: hộp trafficcone gần camera rộng gấp khoảng 8-10 lần cọc tiêu mảnh bên trong; CAM_FRONT: hộp trafficcone gần bên phải cũng rộng hơn hẳn cọc tiêu; CAM_FRONT_RIGHT: xe cứu thương (truck) đỗ trên vỉa hè sát hàng rào công trường
+024,scene-0103,nuscenes-none-clear,5.5,sheets/024.jpg,43,1,Oanh,,,,,,1,,,,"CAM_BACK_RIGHT: xe con nằm trên bãi cỏ cạnh chân tượng đài, phần dưới bị cỏ che"
+068,scene-0553,nuscenes-static_car-rain,16.85,sheets/068.jpg,43,1,Oanh,,,,,,,,,,
+108,scene-0757,nuscenes-ped_dart-clear,4.847,sheets/108.jpg,13,1,Oanh,,,,,,,,,,
+120,scene-0796,nuscenes-none-clear,10.1,sheets/120.jpg,17,1,Oanh,,,,,,,,,,
+124,scene-0796,nuscenes-none-glare,13.601,sheets/124.jpg,13,1,Oanh,,,,,,1,,,,"CAM_BACK_RIGHT: xe con (SUV) trước cửa hàng OLDA nằm phía sau mép vỉa hè (mép vỉa hè chạy ngay trước bánh xe), tức là đỗ trên vỉa hè sát mặt tiền cửa hàng (không chắc, xe ở xa và bị nhòe)"
+184,scene-1094,nuscenes-none-clear,12.999,sheets/184.jpg,27,1,Oanh,,,,,,,,1,,"clear nhưng ảnh là ban đêm: trời tối, đèn đường bật ở cả 6 camera (scene-1094 vốn là cảnh đêm, có thể pipeline giữ giờ gốc) (không chắc)"
+196,scene-1094,nuscenes-ped_dart-rain,0.0,sheets/196.jpg,47,1,Oanh,,,,,,,1,,,"CAM_FRONT: hộp adult ở đuôi trái xe con ngay phía trước bị xe che hết, không thấy người (trong hộp chỉ có màu tô của xe, cả hộp nằm dưới nóc xe)"
+216,scene-1100,nuscenes-static_car-clear,4.0,sheets/216.jpg,24,1,Oanh,,,,,,1,1,1,,"CAM_FRONT_RIGHT + CAM_FRONT: xe máy có người lái nằm bên trong hàng rào công trường (thấy lưới rào phủ lên xe), cạnh thùng phuy; CAM_FRONT_RIGHT: hộp adult cạnh xe máy, sau hàng rào công trường, không có màu tô, không thấy người; clear nhưng ảnh là ban đêm: trời tối, đèn đường bật (scene-1100 vốn là cảnh đêm) (không chắc)"

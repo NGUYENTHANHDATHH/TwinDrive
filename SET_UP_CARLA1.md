@@ -1,6 +1,6 @@
 # SET_UP_CARLA1: cài CARLA 1.0 (Unreal Engine 5.8) lên Pod mới
 
-Hướng dẫn dựng **một Pod riêng** để thử CARLA 1.0. Pod đang chạy 0.9.16 ([SET_UP.md](SET_UP.md)) giữ nguyên: client và server phải cùng phiên bản, nên không cài lẫn hai bản trên một Pod.
+Hướng dẫn dựng một Pod chạy CARLA 1.0. Client và server phải cùng phiên bản.
 
 **Trạng thái:** đã chạy theo hướng dẫn này ngày 08/12/2026 trên Pod RTX 3090 (driver 580). Kết quả:
 - `smoke_test.py` pass 13/13.
@@ -9,26 +9,43 @@ Hướng dẫn dựng **một Pod riêng** để thử CARLA 1.0. Pod đang ch�
 
 Những chỗ còn dấu ⚠ là chưa kiểm chứng.
 
-SSH key, cách kết nối, SSH config và VS Code giống hệt SET_UP.md. Dưới đây chỉ ghi những chỗ khác.
+Các bước đi từ tạo SSH key trên máy bạn tới chạy code trên Pod bằng VS Code.
 
 ---
 
-## Khác gì so với 0.9.16
+## Thông số CARLA 1.0
 
-| | 0.9.16 | 1.0 |
-| --- | --- | --- |
-| Engine | UE 4.26 | UE 5.8 (Lumen, tùy chọn ray tracing) |
-| VRAM | ~5 GB ở mức Low | **Từ 16 GB**: mỗi GPU 24 GB chỉ chạy **một** server |
-| Driver NVIDIA | | **550 trở lên** (RTX 50: 570 trở lên) |
-| Ổ đĩa | 19 GB | **13 GB nén, 15 GB giải nén** (đo ngày 08/12/2026). Con số 225 GB trong tài liệu là cho bản build từ source |
-| Script chạy | `CarlaUE4.sh` | `CarlaUnreal.sh` |
-| Client Python | `carla==0.9.16` từ PyPI | Wheel đi kèm bản tải (3.10–3.15), **PyPI chưa có 1.0**. Client 0.9.x không kết nối được server 1.0 |
-| Map mặc định | `Town10HD_Opt` | `Town10HD_Opt` (vẫn giữ) |
-| `-carla-rpc-port` | Có | ⚠ Không thấy trong tài liệu |
+| Mục | Giá trị |
+| --- | --- |
+| Engine | UE 5.8 (Lumen, tùy chọn ray tracing) |
+| VRAM | **Từ 16 GB**: mỗi GPU 24 GB chỉ chạy **một** server |
+| Driver NVIDIA | **550 trở lên** (RTX 50: 570 trở lên) |
+| Ổ đĩa | **13 GB nén, 15 GB giải nén** (đo ngày 08/12/2026). Con số 225 GB trong tài liệu là cho bản build từ source |
+| Script chạy | `CarlaUnreal.sh` |
+| Client Python | Wheel đi kèm bản tải (3.10–3.15), **PyPI chưa có 1.0** |
+| Map mặc định | `Town10HD_Opt` |
+| `-carla-rpc-port` | ⚠ Không thấy trong tài liệu |
 
-## Bước 1–2. SSH key, Runpod
+## Bước 1. Tạo SSH key trên máy bạn
 
-Làm như Bước 1–2 trong [SET_UP.md](SET_UP.md). Đã làm rồi thì bỏ qua.
+Mỗi người dùng key riêng. Lệnh giống nhau trên Windows (PowerShell), macOS và Linux:
+
+```bash
+ssh-keygen -t ed25519 -C "ten-ban@twindrive"   # bỏ qua nếu đã có ~/.ssh/id_ed25519
+cat ~/.ssh/id_ed25519.pub
+```
+
+Dòng `ssh-ed25519 AAAA...` in ra là public key, được phép chia sẻ. File **không** có đuôi `.pub` là private key: không gửi cho ai, không commit lên git.
+
+## Bước 2. Gắn public key vào Runpod
+
+Đăng nhập <https://console.runpod.io> → **Settings → SSH Public Keys** → dán public key (mỗi key một dòng) → **Update Public Key**.
+
+Key được nạp vào Pod **lúc Pod khởi động**. Pod đang chạy chỉ nhận key mới sau khi restart, hoặc thêm tạm (mất khi restart) bằng lệnh chạy trên Pod:
+
+```bash
+echo 'ssh-ed25519 AAAA... ten-dong-doi' >> /root/.ssh/authorized_keys
+```
 
 ## Bước 3. Tạo Pod
 
@@ -36,12 +53,12 @@ Console → **Pods → Deploy**:
 
 | Mục | Giá trị | Lý do |
 | --- | --- | --- |
-| Cloud | Community Cloud | Như SET_UP.md |
+| Cloud | Community Cloud | Rẻ hơn Secure khoảng một nửa |
 | GPU | **1× RTX 3090** (24 GB) hoặc 4090 | Có trong danh sách CARLA 1.0 hỗ trợ, đủ 16 GB VRAM |
 | Template | **Runpod PyTorch 2.4.0** (`runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04`) | Ubuntu 22.04 và Python 3.11 đều được 1.0 hỗ trợ |
 | CUDA filter | **12.4 trở lên** | CUDA 12.4 cần driver từ 550, đúng yêu cầu tối thiểu của CARLA 1.0 |
 | Volume Disk (`/workspace`) | **100 GB** | CARLA 15 GB (lúc giải nén cần thêm 13 GB cho file nén), nuScenes mini 5 GB, venv và output |
-| Container Disk | 25–30 GB | Như SET_UP.md |
+| Container Disk | 25–30 GB | Gói apt. Bị xóa mỗi lần Stop/restart |
 | Exposed TCP ports | Giữ **22** | SSH và VS Code |
 
 Sau khi Pod chạy, kiểm tra driver **trước khi tải gì**:
@@ -53,7 +70,13 @@ nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
 
 ## Bước 4. SSH vào Pod
 
-Như Bước 4 trong SET_UP.md.
+Bấm vào Pod → **Connect**, lấy lệnh **SSH over exposed TCP** và chạy trên máy bạn:
+
+```bash
+ssh root@<IP> -p <PORT> -i ~/.ssh/id_ed25519
+```
+
+Lần đầu gõ `yes` để chấp nhận host key. Không dùng kiểu proxy `ssh.runpod.io`: nó không chạy được với VS Code.
 
 ## Bước 5. Cài đặt trên Pod
 
@@ -74,7 +97,7 @@ tar xzf CARLA_1.0.tar.gz -C carla --strip-components=1 && rm CARLA_1.0.tar.gz
 ls carla            # phải thấy CarlaUnreal.sh, PythonAPI
 ```
 
-File nén chứa sẵn thư mục `Carla-1.0-Linux-Shipping/`, khác với 0.9.16. Vì vậy phải dùng `--strip-components=1`, nếu không `CarlaUnreal.sh` sẽ nằm ở `carla/Carla-1.0-Linux-Shipping/`.
+File nén chứa sẵn thư mục `Carla-1.0-Linux-Shipping/`. Vì vậy phải dùng `--strip-components=1`, nếu không `CarlaUnreal.sh` sẽ nằm ở `carla/Carla-1.0-Linux-Shipping/`.
 
 Chỉ cần thêm Town01–07 hoặc Town13 thì tải gói `AdditionalMaps_1.0.tar.gz` ở trang release rồi chạy:
 
@@ -82,9 +105,16 @@ Chỉ cần thêm Town01–07 hoặc Town13 thì tải gói `AdditionalMaps_1.0.
 cd /workspace/carla && python3 Tools/carla_pack.py install /workspace/AdditionalMaps_1.0.tar.gz --server .   # ⚠ chưa thử
 ```
 
-### 5.3. Tải nuScenes v1.0-mini
+### 5.3. Tải nuScenes v1.0-mini (4.2 GB, ~2 phút)
 
-Như mục 5.3 trong SET_UP.md.
+nuScenes chỉ cho dùng **phi thương mại**. Mỗi người nên có tài khoản trên <https://www.nuscenes.org> và đồng ý điều khoản trước khi tải.
+
+```bash
+mkdir -p /workspace/data/nuscenes && cd /workspace/data
+wget -c https://www.nuscenes.org/data/v1.0-mini.tgz
+tar xzf v1.0-mini.tgz -C nuscenes && rm v1.0-mini.tgz
+ls nuscenes    # phải thấy: maps  samples  sweeps  v1.0-mini
+```
 
 ### 5.4. Tạo venv và cài client 1.0
 
@@ -92,14 +122,11 @@ Như mục 5.3 trong SET_UP.md.
 cd /workspace
 python -m venv --system-site-packages venv
 /workspace/venv/bin/pip install --ignore-installed -r /workspace/TwinDrive/requirements.txt
-/workspace/venv/bin/pip uninstall -y carla      # gỡ carla==0.9.16 mà requirements.txt vừa cài
 /workspace/venv/bin/pip install /workspace/carla/PythonAPI/carla/dist/carla-1.0-cp311-cp311-linux_x86_64.whl
 cd /tmp && /workspace/venv/bin/python -c "import carla, importlib.metadata as m; print(m.version('carla'))"   # 1.0
 ```
 
-- PyPI chỉ có `carla` 0.9.5 và 0.9.16, nên phải cài wheel nằm trong bản tải. Thư mục `dist/` có wheel cho Python 3.10–3.15; chọn đúng bản `cp3xx` của Python trong venv.
-- **Phải gỡ 0.9.16 trước.** Nếu chỉ cài đè bằng `--ignore-installed`, hai thư mục `dist-info` cùng tồn tại và Python vẫn nhận là 0.9.16.
-- `requirements.txt` vẫn ghi `carla==0.9.16` cho các Pod cũ. Chỉ sửa file này khi cả team đã chuyển sang 1.0.
+PyPI chưa có client 1.0, nên phải cài wheel nằm trong bản tải. Thư mục `dist/` có wheel cho Python 3.10–3.15; chọn đúng bản `cp3xx` của Python trong venv.
 
 ### 5.5. Script `setup_pod.sh`
 
@@ -127,11 +154,30 @@ VK_ICD_FILENAMES=/workspace/nvidia_egl_icd.json vulkaninfo --summary 2>/dev/null
 cd /workspace/TwinDrive && python -m pytest tests -q
 ```
 
-Các test này không cần server CARLA, nên phải pass như trên 0.9.16.
+Các test này không cần server CARLA.
 
-## Bước 6–7. SSH config, VS Code
+## Bước 6. Khai báo Pod trong SSH config trên máy bạn
 
-Như SET_UP.md. Đặt tên host khác để không lẫn với Pod cũ, ví dụ `Host twindrive-carla1`.
+Mở (chưa có thì tạo) `C:\Users\<ban>\.ssh\config` trên Windows, hoặc `~/.ssh/config` trên macOS / Linux, rồi thêm:
+
+```
+Host twindrive-pod
+    HostName <IP>
+    Port <PORT>
+    User root
+    IdentityFile ~/.ssh/id_ed25519
+    ServerAliveInterval 30
+```
+
+`<IP>` và `<PORT>` lấy từ lệnh SSH ở Bước 4. Thử bằng `ssh twindrive-pod`.
+
+## Bước 7. Kết nối VS Code
+
+1. Cài extension **Remote - SSH** (`ms-vscode-remote.remote-ssh`).
+2. `F1` → **Remote-SSH: Connect to Host...** → `twindrive-pod`. Nếu hỏi hệ điều hành, chọn **Linux**.
+3. **File → Open Folder** → `/workspace/TwinDrive`.
+4. Tab Extensions → **Python** → **Install in SSH: twindrive-pod**.
+5. `F1` → **Python: Select Interpreter** → **Enter interpreter path** → `/workspace/venv/bin/python`.
 
 ## Bước 8. Chạy server CARLA 1.0
 
@@ -180,23 +226,39 @@ Cách đọc kết quả `rig.py --check`:
 Nếu cả hai bước đều PASS:
 
 ```bash
-python dump_blueprints.py --out blueprints_carla1.json   # bộ xe và người của 1.0 khác 0.9.16; không ghi đè blueprints.json
+python dump_blueprints.py --out blueprints_carla1.json   # đo kích thước bộ xe và người của 1.0
 python replay.py --dataroot /workspace/data/nuscenes --scene scene-0061 --catalog blueprints_carla1.json \
     --rig nuscenes --out out/replay/carla1 --max-seconds 2
 ```
 
-Đo lại từng dòng trong bảng "Hành vi của CARLA 0.9.16 đã đo" ở [PHASE_3.md](PHASE_3.md). **Không so trực tiếp** số đo trên 1.0 với số trên 0.9.16.
-
 ---
 
-## Xử lý lỗi riêng của 1.0
+## Sau khi Start lại Pod
 
-Lỗi chung về SSH và VS Code: xem SET_UP.md.
+1. Xem lại lệnh SSH ở **Connect**: IP và PORT có thể đã đổi, sửa `HostName` và `Port` trong SSH config.
+2. Kết nối VS Code, chạy `/workspace/setup_pod.sh`, mở terminal mới để venv tự bật.
+3. Bật CARLA như Bước 8.
+
+## Chi phí: Stop hay Terminate
+
+| Thao tác | Mất gì | Còn tính tiền |
+| --- | --- | --- |
+| **Stop** | GPU được trả lại; mất apt, user, file ngoài `/workspace` | Phí lưu volume disk |
+| **Terminate** | **Mất toàn bộ**, kể cả `/workspace` | Không |
+
+Pod đang Running tính tiền theo giờ kể cả khi không làm gì, nên xong việc thì Stop. Sao lưu kết quả render ra ngoài Pod: sau khi Stop, máy đó có thể hết GPU và không Start lại được.
+
+## Xử lý lỗi
 
 | Triệu chứng | Nguyên nhân | Cách sửa |
 | --- | --- | --- |
-| `./CarlaUE4.sh: No such file` | Dùng lệnh của 0.9.16 | Bản 1.0 dùng `./CarlaUnreal.sh` |
-| Client báo sai phiên bản hoặc không kết nối được | venv còn client `carla==0.9.16` | Làm lại mục 5.4, kiểm tra phiên bản là `1.0` |
+| `Permission denied (publickey)` | Pod chưa có public key của bạn, hoặc sai file key | Làm lại Bước 2; kiểm tra `-i` trỏ đúng private key |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED` | Pod mới hoặc IP/port đã đổi | `ssh-keygen -R "[<IP>]:<PORT>"` rồi kết nối lại |
+| VS Code báo `Could not establish connection` | Đang dùng địa chỉ proxy, hoặc Pod vừa Start | Dùng SSH trực tiếp (Bước 4); thử `ssh twindrive-pod` trong terminal trước |
+| `vulkaninfo` thấy `llvmpipe` | Chưa trỏ Vulkan sang EGL | Chạy `/workspace/setup_pod.sh` |
+| CARLA thoát ngay, log có `Refusing to run with root privileges` | Chạy bằng root | Bật qua `/workspace/restart_carla.sh` hoặc `su carla -c '...'` như Bước 8 |
+| `ModuleNotFoundError: No module named 'carla'` | Đang dùng Python hệ thống | `source /workspace/venv/bin/activate`; trong VS Code chọn interpreter của venv |
+| Client báo sai phiên bản hoặc không kết nối được | venv đang cài client khác phiên bản server | Làm lại mục 5.4, kiểm tra phiên bản là `1.0` |
 | Server thoát ngay, log có lỗi VRAM hoặc driver | GPU dưới 16 GB hoặc driver dưới 550 | Kiểm tra bằng `nvidia-smi` ở Bước 3, đổi Pod |
 | `No space left on device` khi giải nén | Volume quá nhỏ | Tăng Volume Disk trong console (không mất dữ liệu) |
 | Timeout ở lần chạy đầu | UE5 đang biên dịch shader | Chờ thêm, `tail -f /tmp/carla.log` |
