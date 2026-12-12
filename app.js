@@ -60,6 +60,7 @@
     traffic_cone: "Cọc tiêu",
     barrier: "Rào chắn",
   };
+  const HIDDEN = ["bicycle"]; // chỉ 15 vật, AP quá nhiễu để đọc; mAP vẫn tính cả lớp này
   const GROUP = [
     ["Xe", "#16a34a"],
     ["Người", "#ea8a00"],
@@ -720,8 +721,8 @@
         .join("")}</section>`,
     );
 
-    const cls = det.all.classes;
-    html(`<section class="card">${head("h3", "Điểm detector theo lớp vật", `AP (độ chính xác trung bình, 0 đến 1) của PointPillars trên ${det.all.frames} khung có nhãn gốc của 10 cảnh. Cùng model, cùng khung, chỉ khác nguồn dữ liệu.`)}
+    const cls = det.all.classes.filter((k) => !HIDDEN.includes(k));
+    html(`<section class="card">${head("h3", "Điểm detector theo lớp vật", `AP (độ chính xác trung bình, 0 đến 1) của PointPillars trên ${det.all.frames} khung có nhãn gốc của 10 cảnh. Cùng model, cùng khung, chỉ khác nguồn dữ liệu. Lớp xe đạp không hiển thị vì chỉ có 15 vật, AP dao động quá mạnh; mAP trong trang vẫn tính cả lớp này.`)}
       <div class="legend" style="margin-bottom:8px"><span><span class="sw" style="background:var(--real)"></span>Thật (nuScenes)</span><span><span class="sw" style="background:var(--sim)"></span>Sim (CARLA)</span></div>
       ${barsChart(cls.map((k) => ({ label: CLS[k] || k, a: det.all.AP_real[k], b: det.all.AP_sim[k], note: `${n(S.assets[k] ? S.assets[k].instances : 0)} vật` })))}
     </section>`);
@@ -840,7 +841,7 @@
       "Ba nguyên nhân: mô hình 3D có sẵn của CARLA sai kích thước, bản đồ CARLA không khớp đường thật, và việc chọn bản đồ nào để đặt cảnh."));
 
     const A = S.assets,
-      ks = Object.keys(A);
+      ks = Object.keys(A).filter((k) => !HIDDEN.includes(k));
     const pts = ks.map((k) => ({
       k,
       err: Math.max(...A[k].abs_err_lwh),
