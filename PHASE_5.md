@@ -31,7 +31,7 @@ Mỗi run là một cặp (rig, hazard) đi với một danh sách thời tiết
 | `nuscenes` × `none` | clear, rain, fog, night, glare | Rig gốc của nuScenes, không chèn gì |
 | `yaw10_up30` × `none` | clear | Mọi camera quay thêm 10° yaw, mọi sensor nâng 0.3 m (`rig.offset_rig`) |
 | `nuscenes` × `static_car` | clear, rain | Xe hỏng đứng trong làn ego |
-| `nuscenes` × `debris` | clear | Thùng carton (`static.prop.creasedbox01`) trong làn ego |
+| `nuscenes` × `debris` | clear | Tấm carton dẹt (`static.prop.creasedbox01`, cao 0,06 m) trong làn ego: vật cản thấp |
 | `nuscenes` × `ped_dart` | clear, rain | Người bước ra từ sau xe tải đỗ, 2.8 m ngang, 1.5 m/s |
 
 - Mỗi scene ban ngày có 11 biến thể, 5 lượt nhãn. Scene ban đêm (1077, 1094, 1100) bỏ `night` và `glare` (`day_only`), còn 9 biến thể.
@@ -80,6 +80,8 @@ Số đo từ `out/p5v2/manifest.md`. Cột "trước → sau" và "ghost" lấy
 
 Tổng: 104 biến thể, 50 lượt nhãn, 2020 frame có nhãn, không lượt nào lỗi. 1077, 1094, 1100 là scene đêm nên không có biến thể `night` và `glare` (9 thay vì 11).
 Hazard đặt được: static_car 4/10, ped_dart 7/10, debris 7/10.
+
+**Biến thể debris là vật cản thấp.** Vật được chèn là một tấm carton dẹt (`static.prop.creasedbox01`, 0,91 × 1,03 × 0,06 m) nằm trong làn. Đây là loại rác đường thường gặp và là ca khó cho cảm biến: camera thấy rõ, còn LiDAR 32 tia chỉ ghi được 0–6 điểm trên vật ở cả 7 scene. Biến thể này vì vậy cho thấy giới hạn của detector chỉ dùng LiDAR với vật thấp, và là lý do cần kết hợp camera với LiDAR. Tấm carton cán qua được, nên nằm ngoài định nghĩa `movable_object.debris` của nuScenes (vật quá lớn để cán qua an toàn); nhãn vẫn giữ lớp debris để tiện so sánh. Lớp này không nằm trong 10 lớp detector được chấm, nên không ảnh hưởng mAP. Bước tiếp theo: đổi sang vật cản có khối (thùng carton đứng, túi rác), kiểm tra tên blueprint trong CARLA 1.0, rồi render lại lượt nhãn debris của 7 scene (khoảng 30 phút GPU).
 
 Ba scene 0553, 0757, 1100 không đặt được template nào. Lý do: xe ego gần như đứng yên trong khoảng được thử (t_hit ≥ 4 s), mà `hazards.select` bỏ qua mọi t_hit có tốc độ ego dưới 4 m/s (static) hoặc 3 m/s (ped). Xe đứng yên thì không có hướng va chạm, nên TTC không có nghĩa. Đây là hành vi đúng.
 - **0553** (*wait at intersection*): v max 0.0 m/s.
