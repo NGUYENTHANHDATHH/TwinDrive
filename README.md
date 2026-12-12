@@ -1,16 +1,16 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="public/logo-dark.png">
-  <img src="public/logo%2Bname.png" alt="Logo TwinDrive: một ô tô thật và bản sao số của nó" width="420">
+  <source media="(prefers-color-scheme: dark)" srcset="public/logo+back.png">
+  <img src="public/logo%2bback.png" alt="Logo TwinDrive: một ô tô thật và bản sao số của nó" width="420">
 </picture>
-
+<!-- 
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="public/name-dark.png">
     <img src="public/name.png" alt="TwinDrive" width="440">
   </picture>
-</h1>
+</h1> -->
 
 **Tạo bản sao số của cảnh lái xe thật, cho bản sao đi qua nhiều điều kiện, và đo xem bản sao giống bản gốc đến đâu.**
 
@@ -34,7 +34,7 @@
 
 TwinDrive lấy một cảnh lái xe thật đã có nhãn 3D (nuScenes: camera, LiDAR, radar), dựng lại cảnh đó trong CARLA, rồi sinh ra nhiều biến thể có nhãn tự động: thời tiết khác, góc camera khác, có chèn tình huống nguy hiểm. Mỗi bộ dữ liệu sinh ra đi kèm các số đo cho biết nó đúng đến đâu, mất bao nhiêu nhãn và có dùng được để kiểm thử model hay không.
 
-**Vì sao tên là TwinDrive:** *Twin* là bản sao số (digital twin), mỗi cảnh thật có một "người anh em sinh đôi" trong mô phỏng. *Drive* là cảnh lái xe, phục vụ đội perception / ADAS.
+**Vì sao tên là TwinDrive:** _Twin_ là bản sao số (digital twin), mỗi cảnh thật có một "người anh em sinh đôi" trong mô phỏng. _Drive_ là cảnh lái xe, phục vụ đội perception / ADAS.
 
 ### Tính năng chính
 
@@ -47,13 +47,13 @@ TwinDrive lấy một cảnh lái xe thật đã có nhãn 3D (nuScenes: camera,
 
 ### Giải quyết vấn đề gì
 
-| Khó khăn của đội perception / ADAS | TwinDrive làm gì |
-| --- | --- |
+| Khó khăn của đội perception / ADAS              | TwinDrive làm gì                            |
+| ----------------------------------------------- | ------------------------------------------- |
 | Tình huống nguy hiểm hiếm, không quay thật được | Chèn tình huống vào cảnh thật, nhãn tự sinh |
-| Gán nhãn 3D đắt | Một cảnh có nhãn → nhiều biến thể có nhãn |
-| Thiếu dữ liệu mưa, sương, đêm | Cùng cảnh, đổi thời tiết |
-| Đổi bộ cảm biến là dữ liệu cũ vô dụng | Render lại cảnh cũ theo rig mới |
-| Không biết dữ liệu sim có đáng tin không | Đo trên cùng keyframe với dữ liệu thật |
+| Gán nhãn 3D đắt                                 | Một cảnh có nhãn → nhiều biến thể có nhãn   |
+| Thiếu dữ liệu mưa, sương, đêm                   | Cùng cảnh, đổi thời tiết                    |
+| Đổi bộ cảm biến là dữ liệu cũ vô dụng           | Render lại cảnh cũ theo rig mới             |
+| Không biết dữ liệu sim có đáng tin không        | Đo trên cùng keyframe với dữ liệu thật      |
 
 ## 🧩 Kiến trúc
 
@@ -77,13 +77,13 @@ flowchart LR
 
 **Đầu ra:** 104 biến thể, 2.020 frame có nhãn.
 
-| Biến thể | Nội dung | Thời tiết |
-| --- | --- | --- |
-| `nuscenes-none` | Phát lại nguyên cảnh | quang, mưa, sương, đêm, chói |
-| `yaw10_up30-none` | Camera xoay 10°, nâng 30 cm | quang |
-| `nuscenes-static_car` | Ô tô đứng yên trong làn | quang, mưa |
-| `nuscenes-debris` | Thùng carton rơi trong làn | quang |
-| `nuscenes-ped_dart` | Người lao ra từ sau xe tải | quang, mưa |
+| Biến thể              | Nội dung                    | Thời tiết                    |
+| --------------------- | --------------------------- | ---------------------------- |
+| `nuscenes-none`       | Phát lại nguyên cảnh        | quang, mưa, sương, đêm, chói |
+| `yaw10_up30-none`     | Camera xoay 10°, nâng 30 cm | quang                        |
+| `nuscenes-static_car` | Ô tô đứng yên trong làn     | quang, mưa                   |
+| `nuscenes-debris`     | Thùng carton rơi trong làn  | quang                        |
+| `nuscenes-ped_dart`   | Người lao ra từ sau xe tải  | quang, mưa                   |
 
 Cảnh ban đêm không có biến thể `night` và `glare`. Không phải cảnh nào cũng có chỗ đặt tình huống nguy hiểm: `debris` và `ped_dart` đặt được ở 7/10 cảnh, `static_car` ở 4/10.
 
@@ -103,27 +103,27 @@ Chạy trên CARLA 1.0, map Town10, 10 cảnh.
 
 ### Dựng lại cảnh
 
-| Số đo (trung vị 10 cảnh) | Giá trị |
-| --- | --- |
-| Quỹ đạo xe thu dữ liệu nằm trên làn đường | 99% |
-| BEV IoU của ô tô so với nhãn thật | 0,93 |
-| Xe trong cảnh nằm trên làn xe chạy | 57% |
+| Số đo (trung vị 10 cảnh)                  | Giá trị |
+| ----------------------------------------- | ------- |
+| Quỹ đạo xe thu dữ liệu nằm trên làn đường | 99%     |
+| BEV IoU của ô tô so với nhãn thật         | 0,93    |
+| Xe trong cảnh nằm trên làn xe chạy        | 57%     |
 
 ### Detector trên sim so với thật
 
 PointPillars train sẵn trên nuScenes, chạy trên LiDAR của cùng 404 keyframe:
 
-| Lớp | AP thật | AP sim |
-| --- | ---: | ---: |
-| car | 0,738 | 0,705 |
-| pedestrian | 0,603 | 0,707 |
-| barrier | 0,571 | 0,054 |
-| bus | 0,401 | 0,158 |
-| traffic_cone | 0,367 | 0,160 |
-| truck | 0,329 | 0,237 |
-| motorcycle | 0,180 | 0,097 |
-| bicycle | 0,082 | 0,000 |
-| **mAP** | **0,409** | **0,265** |
+| Lớp          |   AP thật |    AP sim |
+| ------------ | --------: | --------: |
+| car          |     0,738 |     0,705 |
+| pedestrian   |     0,603 |     0,707 |
+| barrier      |     0,571 |     0,054 |
+| bus          |     0,401 |     0,158 |
+| traffic_cone |     0,367 |     0,160 |
+| truck        |     0,329 |     0,237 |
+| motorcycle   |     0,180 |     0,097 |
+| bicycle      |     0,082 |     0,000 |
+| **mAP**      | **0,409** | **0,265** |
 
 - **Ô tô và người đi bộ** cho kết quả sim gần với thật.
 - **Asset CARLA lệch kích thước** đi cùng các lớp bị tụt mạnh (barrier, bus, cone).
@@ -136,12 +136,12 @@ PointPillars train sẵn trên nuScenes, chạy trên LiDAR của cùng 404 keyf
 
 ## 📋 Yêu cầu
 
-| Việc | Cần gì |
-| --- | --- |
-| Chạy unit test | Python 3.10–3.12, không cần GPU |
-| Dựng cảnh trong CARLA 1.0 | Linux, GPU NVIDIA từ 16 GB VRAM |
-| Chạy detector | Venv riêng với mmdet3d ([scripts/setup_mmdet3d.sh](scripts/setup_mmdet3d.sh)) |
-| Dữ liệu | nuScenes v1.0-mini (khoảng 5 GB) |
+| Việc                      | Cần gì                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------- |
+| Chạy unit test            | Python 3.10–3.12, không cần GPU                                               |
+| Dựng cảnh trong CARLA 1.0 | Linux, GPU NVIDIA từ 16 GB VRAM                                               |
+| Chạy detector             | Venv riêng với mmdet3d ([scripts/setup_mmdet3d.sh](scripts/setup_mmdet3d.sh)) |
+| Dữ liệu                   | nuScenes v1.0-mini (khoảng 5 GB)                                              |
 
 ## 🚀 Bắt đầu nhanh
 
@@ -226,11 +226,12 @@ TwinDrive/
 
 ## 📚 Tài liệu
 
-| Tài liệu | Nội dung |
-| --- | --- |
-| [PLAN.md](PLAN.md) | Kế hoạch, bộ metric, hướng xử lý giới hạn |
-| [PHASE_1](PHASE_1.md) · [PHASE_2](PHASE_2.md) · [PHASE_3](PHASE_3.md) · [PHASE_4](PHASE_4.md) · [PHASE_5](PHASE_5.md) | Ghi chú kỹ thuật từng giai đoạn |
-| [SET_UP_CARLA1.md](SET_UP_CARLA1.md) | Cài CARLA 1.0 trên Pod Runpod |
+| Tài liệu                                                                                                              | Nội dung                                  |
+| --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| [PLAN.md](PLAN.md)                                                                                                    | Kế hoạch, bộ metric, hướng xử lý giới hạn |
+| [PHASE_1](PHASE_1.md) · [PHASE_2](PHASE_2.md) · [PHASE_3](PHASE_3.md) · [PHASE_4](PHASE_4.md) · [PHASE_5](PHASE_5.md) | Ghi chú kỹ thuật từng giai đoạn           |
+| [SET_UP_CARLA1.md](SET_UP_CARLA1.md)                                                                                  | Cài CARLA 1.0 trên Pod Runpod             |
+
 ## 🚧 Giới hạn
 
 - Đường và nhà cửa là của map CARLA, không phải nơi quay thật, nên có frame xe nằm trên vỉa hè hoặc xuyên vào vật tĩnh.
