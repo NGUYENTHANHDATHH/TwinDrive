@@ -1,6 +1,36 @@
 {
  "frames": 220,
  "pass_rate": 0.341,
+ "pass_ci95": [
+  0.281,
+  0.406
+ ],
+ "groups": {
+  "labels": {
+   "checks": [
+    "box_off",
+    "missing",
+    "wrong_class",
+    "floating"
+   ],
+   "pass_rate": 0.873,
+   "ci95": [
+    0.822,
+    0.91
+   ]
+  },
+  "scene": {
+   "checks": [
+    "implausible",
+    "penetration"
+   ],
+   "pass_rate": 0.536,
+   "ci95": [
+    0.47,
+    0.601
+   ]
+  }
+ },
  "errors": {
   "box_off": 19,
   "missing": 1,
@@ -62,6 +92,10 @@
   "frames": 44,
   "pass_agree": 0.432,
   "pass_kappa": -0.244,
+  "group_kappa": {
+   "labels": 0.117,
+   "scene": -0.313
+  },
   "per_check_agree": {
    "box_off": 0.727,
    "missing": 1.0,

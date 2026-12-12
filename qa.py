@@ -279,6 +279,16 @@ def kappa(a, b):
     return 1.0 if pe == 1 else round((po - pe) / (1 - pe), 3)
 
 
+GROUPS = {"labels": ("box_off", "missing", "wrong_class", "floating"), "scene": ("implausible", "penetration")}
+
+
+def wilson(k, n, z=1.96):
+    """95 % Wilson interval of k successes in n."""
+    p, d = k / n, 1 + z * z / n
+    c, h = (p + z * z / (2 * n)) / d, z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return [round(c - h, 3), round(c + h, 3)]
+
+
 def score(a):
     r1 = read_review(a.csv)
     if not r1:
@@ -287,7 +297,14 @@ def score(a):
     for v in sorted({r["variant"] for r in r1.values()}):
         rs = [r for r in r1.values() if r["variant"] == v]
         by_kind[v] = {"frames": len(rs), "pass_rate": round(np.mean([r["pass"] for r in rs]), 3)}
+    gpass = lambda r, g: not any(r[c] for c in GROUPS[g])
+    groups = {}
+    for g in GROUPS:
+        k = sum(gpass(r, g) for r in r1.values())
+        groups[g] = {"checks": list(GROUPS[g]), "pass_rate": round(k / len(r1), 3), "ci95": wilson(k, len(r1))}
+    k = sum(r["pass"] for r in r1.values())
     res = {"frames": len(r1), "pass_rate": round(float(np.mean([r["pass"] for r in r1.values()])), 3),
+           "pass_ci95": wilson(k, len(r1)), "groups": groups,
            "errors": {c: sum(r[c] for r in r1.values()) for c, _ in CHECKS}, "by_variant": by_kind}
     if a.second:
         r2 = read_review(a.second)
@@ -296,6 +313,8 @@ def score(a):
             res["agreement"] = {"frames": len(both),
                                 "pass_agree": round(float(np.mean([r1[i]["pass"] == r2[i]["pass"] for i in both])), 3),
                                 "pass_kappa": kappa([r1[i]["pass"] for i in both], [r2[i]["pass"] for i in both]),
+                                "group_kappa": {g: kappa([gpass(r1[i], g) for i in both], [gpass(r2[i], g) for i in both])
+                                                for g in GROUPS},
                                 "per_check_agree": {c: round(float(np.mean([r1[i][c] == r2[i][c] for i in both])), 3)
                                                     for c, _ in CHECKS}}
     with open(os.path.join(a.out, "qa", "qa_score.json"), "w") as f:

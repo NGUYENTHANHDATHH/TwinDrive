@@ -159,6 +159,8 @@ def summary(out, town, anchor, web):
     data = {"total": man["total"], "scenes": scenes, "detector": det, "robo3d": robo, "assets": load(out, "asset_sizes.json"),
             "lanes": lanes, "filters": load(out, "map_check_map.json"), "towns": towns,
             "anchor": {s: {t: anc[s][t]["current"] for t in anc[s]} for s in anc}}
+    if os.path.exists(os.path.join(out, "qa", "qa_score.json")):  # qa.py score/merge
+        data["qa"] = load(out, "qa", "qa_score.json")
     os.makedirs(os.path.join(web, "data"), exist_ok=True)
     with open(os.path.join(web, "data", "summary.js"), "w", encoding="utf-8") as f:
         f.write("TD.summary = " + json.dumps(data, separators=(",", ":"), ensure_ascii=False) + ";\n")
