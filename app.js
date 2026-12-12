@@ -531,7 +531,7 @@
     tag,
     foot,
     sq,
-  ) => `<div class="view"><div class="vh"><b class="${cls}">${title} ${info(foot)}</b><span class="muted">${esc(tag)}</span></div>
+  ) => `<div class="view"><div class="vh"><b class="${cls}">${title} ${info(foot)}</b><span class="muted" title="${esc(tag)}">${esc(tag)}</span></div>
     <div class="frame${sq ? " sq" : ""}" id="${id}"></div></div>`;
 
   function camera(el, src, boxes) {
@@ -836,8 +836,8 @@
 
   // ---------- 4. why sim differs ----------
   function gap() {
-    html(`<div class="page-head"><h1>Vì sao sim khác thật</h1><p>Detector đạt mAP ${f(det.all.mAP_sim)} trên sim so với ${f(det.all.mAP_real)} trên thật. Trang này tách khoảng chênh ${f(det.all.gap)} thành ba nguyên nhân đo được:
-      mô hình 3D có sẵn của CARLA, bản đồ không khớp đường thật, và việc chọn bản đồ.</p></div>`);
+    html(pageHead("Vì sao sim khác thật", `Khoảng chênh mAP <b>${f(det.all.gap)}</b> (thật ${f(det.all.mAP_real)} → sim ${f(det.all.mAP_sim)}) đến từ ba nguyên nhân đo được.`,
+      "Ba nguyên nhân: mô hình 3D có sẵn của CARLA sai kích thước, bản đồ CARLA không khớp đường thật, và việc chọn bản đồ nào để đặt cảnh."));
 
     const A = S.assets,
       ks = Object.keys(A);
